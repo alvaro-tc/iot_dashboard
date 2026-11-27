@@ -5,6 +5,9 @@ import json
 import time
 import configuracion as cfg
 
+# Entre intentos de reconexion. Cada intento BLOQUEA el bucle (TLS, DNS) hasta varios segundos.
+REINTENTO_MS = 5000
+
 
 class ClienteMQTT:
 
@@ -122,6 +125,11 @@ class ClienteMQTT:
         self.cliente = None
         self.conectado = False
 
+    def va_a_reintentar(self):
+        # Para parar las ruedas ANTES de un intento: mientras connect() bloquea no se vigila
+        # el suelo ni llegan ordenes, y la ultima orden de avanzar seguiria en marcha.
+        return not self.conectado and time.ticks_diff(time.ticks_ms(), self.ultimo_intento_ms) >= REINTENTO_MS
+
     def intentar_reconectar(self):
         ahora = time.ticks_ms()
 
@@ -130,7 +138,7 @@ class ClienteMQTT:
 
         if time.ticks_diff(
             ahora, self.ultimo_intento_ms
-        ) < 5000:
+        ) < REINTENTO_MS:
             return
 
         self.ultimo_intento_ms = ahora

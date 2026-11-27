@@ -15,6 +15,7 @@ import mqtt from 'mqtt';
 import { z } from 'zod';
 import { env } from '../env.ts';
 import { latido, marcarPresencia } from '../presencia.ts';
+import { notarEstadoFirmware } from '../limpieza.ts';
 import { recibirEstadoFirmware, recibirLote } from '../lidar/mapeo.ts';
 import { procesarTelemetria, telemetriaSchema } from '../telemetria.ts';
 
@@ -102,7 +103,10 @@ async function manejar(dispositivoId: string, sufijo: string, json: unknown): Pr
       return;
     }
     case 'lidar': {
-      if (json && typeof json === 'object') await recibirEstadoFirmware(dispositivoId, json as Record<string, unknown>);
+      if (json && typeof json === 'object') {
+        notarEstadoFirmware(dispositivoId, (json as Record<string, unknown>).estado);
+        await recibirEstadoFirmware(dispositivoId, json as Record<string, unknown>);
+      }
       return;
     }
     default:

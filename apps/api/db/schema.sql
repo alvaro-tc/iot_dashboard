@@ -58,7 +58,7 @@ CREATE TABLE configuracion_dispositivo (
   angulos_sensores  JSONB NOT NULL DEFAULT '{"izquierdo":-45,"central":0,"derecho":45}',
   -- Posición de los dos TCRT5000 anticaídas (cm desde el centro del eje; x al frente, y a la
   -- derecha). Va al robot en la configuración retenida: de ella sale hacia dónde escapar.
-  sensores_suelo    JSONB NOT NULL DEFAULT '{"izquierdo":{"x":14,"y":-9},"derecho":{"x":14,"y":9}}',
+  sensores_suelo    JSONB NOT NULL DEFAULT '{"izquierdo":{"x":10,"y":-13},"derecho":{"x":10,"y":13}}',
   -- Medidas del chasis y posición de cada sensor (cm desde el centro del eje; x al frente,
   -- y a la derecha). Importan para el mapeo: el haz no nace en el centro del robot, y sin el
   -- desplazamiento el punto medido se coloca desviado. Se editan por robot en la web.

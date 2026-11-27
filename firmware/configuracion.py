@@ -64,16 +64,19 @@ SENSORES = (
 )
 
 # ---------- TCRT5000 (anticaidas) ----------
-# Formato: (nombre, pin de la salida digital DO del modulo). 35 y 39 son solo-entrada, que es
-# justo lo que hace falta y no se los quitan a nada mas. El modulo ya trae su pull-up.
+# Formato: (nombre, pin de la salida digital DO del modulo). Tienen que ser pines CON pull-up
+# interno (no 34-39): se activa, y asi un cable suelto lee 1 = "hueco" y el robot se niega a
+# avanzar, en vez de flotar y poder leer "hay suelo" sobre un escalon. 15 es de arranque, pero
+# solo silencia el log de arranque si esta a 0 al encender: inofensivo.
 SENSORES_SUELO = (
-    ("izquierdo", 35),
-    ("derecho", 39),
+    ("izquierdo", 33),
+    ("derecho", 15),
 )
 
 # Nivel de DO cuando NO hay suelo debajo. En los modulos tipicos (LM393) DO esta en 0 con
 # reflejo y en 1 sin el, y el LED del modulo se apaga sobre el hueco. Si el robot se frena en
-# suelo firme y avanza sobre el hueco, tu modulo es al reves: cambia esto a 0.
+# suelo firme y avanza sobre el hueco, tu modulo es al reves: cambia esto a 0 (y entonces un
+# cable suelto ya NO frena el robot: revisa las conexiones a mano).
 SUELO_NIVEL_HUECO = 1
 
 # Lecturas seguidas sin reflejo para dar por bueno el hueco. Con el bucle a ~1-15 ms son unos
@@ -82,9 +85,11 @@ SUELO_LECTURAS = 2
 
 # Donde va cada TCRT5000 (cm desde el centro del eje de ruedas; x al frente, y a la derecha).
 # Solo hasta que llega la configuracion del dashboard, que es donde se edita de verdad.
+# A la altura de las ruedas (y = +-separacion/2) o por fuera, y por delante de la rueda loca:
+# un sensor por dentro de la rueda no ve el borde si el robot llega casi en paralelo a el.
 POSICION_SUELO = {
-    "izquierdo": (14, -9),
-    "derecho": (14, 9),
+    "izquierdo": (10, -13),
+    "derecho": (10, 13),
 }
 
 # ---------- Batería ----------

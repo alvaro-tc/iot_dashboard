@@ -27,7 +27,8 @@ class SensoresSuelo:
         # `pines` solo para la prueba en el PC: {nombre: objeto con value()}.
         if pines is None:
             from machine import Pin
-            pines = {nombre: Pin(pin, Pin.IN) for nombre, pin in cfg.SENSORES_SUELO}
+            # PULL_UP: sin modulo el pin lee 1 = hueco (ver SENSORES_SUELO).
+            pines = {nombre: Pin(pin, Pin.IN, Pin.PULL_UP) for nombre, pin in cfg.SENSORES_SUELO}
         self.pines = pines
         self.posiciones = {nombre: tuple(p) for nombre, p in cfg.POSICION_SUELO.items()}
         self.seguidas = {nombre: 0 for nombre in pines}

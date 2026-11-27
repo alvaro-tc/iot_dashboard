@@ -249,8 +249,8 @@ function Editor({ robot, inicial, onCerrar }: { robot: Dispositivo; inicial: Pos
         <p className="flex items-start gap-2 text-tinta-suave">
           <Info className="mt-0.5 size-4 shrink-0" aria-hidden />
           <span>
-            Mide desde el centro del eje de las ruedas. Si el robot se frena en suelo firme, ajusta el potenciómetro
-            del módulo (o <code>SUELO_NIVEL_HUECO</code> en el firmware).
+            Ponlos a la altura de las ruedas o por fuera, y por delante de la rueda loca: por dentro, si el robot llega
+            casi en paralelo al borde, la rueda cae antes de que el sensor lo vea. Mide desde el centro del eje.
           </span>
         </p>
       </div>

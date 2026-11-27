@@ -39,6 +39,10 @@ export type SensorSuelo = (typeof SENSORES_SUELO)[number];
  * `y` hacia la derecha (el mismo marco que `GeometriaRobot`). El firmware lo usa para saber
  * qué movimiento lleva al hueco (x > 0: avanzar, x < 0: retroceder) y hacia qué lado escapar
  * (el signo de y). Va en la configuración retenida para que valga para cualquier chasis.
+ *
+ * Dónde ponerlos de verdad: a la altura de las ruedas o por fuera (|y| ≥ separación/2), y por
+ * delante de la rueda loca. Por dentro de la rueda, si el robot llega casi en paralelo al borde,
+ * la rueda pasa el filo antes de que el sensor lo vea.
  */
 export type PosicionesSuelo = Record<SensorSuelo, { x: number; y: number }>;
 
@@ -55,7 +59,8 @@ export interface Configuracion {
 export const CONFIG_POR_DEFECTO: Configuracion = {
   velocidadBase: 180,
   angulosSensores: { izquierdo: -45, central: 0, derecho: 45 },
-  sensoresSuelo: { izquierdo: { x: 14, y: -9 }, derecho: { x: 14, y: 9 } },
+  // A la altura de las ruedas (±12) y algo por fuera: ver la nota de PosicionesSuelo.
+  sensoresSuelo: { izquierdo: { x: 10, y: -13 }, derecho: { x: 10, y: 13 } },
 };
 
 /**

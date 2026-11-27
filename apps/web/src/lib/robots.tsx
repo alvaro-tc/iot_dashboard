@@ -34,6 +34,9 @@ export function ProveedorRobots({ children }: { children: ReactNode }) {
     queryKey: ['dispositivos'],
     queryFn: () => api('/api/dispositivos'),
     enabled: !!user,
+    // Una limpieza que acaba sin red o sin batería no la anuncia nadie: mientras haya alguna
+    // en marcha se vuelve a preguntar, y el botón deja de decir «Parar» cuando ya paró.
+    refetchInterval: (q) => (q.state.data?.some((r) => r.limpiando) ? 5000 : false),
   });
   const robots = data ?? [];
 

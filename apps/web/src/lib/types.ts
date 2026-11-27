@@ -33,6 +33,8 @@ export interface Dispositivo {
   creadoEn: string;
   totalSesiones?: number;
   bateriaPct?: number | null;
+  /** Limpieza aleatoria en marcha (según el latido del firmware beta). */
+  limpiando?: boolean;
   usuario?: string;
   usuarioEmail?: string;
 }

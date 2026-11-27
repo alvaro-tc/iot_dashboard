@@ -6,6 +6,7 @@
 // tener que regenerarla y reflashear el ESP32.
 import bcrypt from 'bcrypt';
 import { Router } from 'express';
+import { topico } from '@iot/shared';
 import { customAlphabet, nanoid } from 'nanoid';
 import { z } from 'zod';
 import { requireAuth } from '../auth.ts';
@@ -14,6 +15,9 @@ import { COLUMNAS_DISPOSITIVO, listaDispositivos } from '../consultas.ts';
 import { pool } from '../db.ts';
 import { env } from '../env.ts';
 import { HttpError, parse } from '../http.ts';
+import { estaLimpiando } from '../limpieza.ts';
+import { estadoDe, parar as pararLidar } from '../lidar/mapeo.ts';
+import { publicar } from '../mqtt/bridge.ts';
 import { elegirSalaActiva, salaPorNombre } from '../lidar/datos.ts';
 import { addDevice, removeDevices } from '../mqtt/broker-credentials.ts';
 import { cerrarSesion } from '../sesiones.ts';
@@ -56,7 +60,35 @@ export const dispositivosRouter = Router();
 dispositivosRouter.use(requireAuth);
 
 dispositivosRouter.get('/', async (req, res) => {
-  res.json(await listaDispositivos(req.user));
+  const robots = await listaDispositivos(req.user);
+  res.json(robots.map((r: { id: string }) => ({ ...r, limpiando: estaLimpiando(r.id) })));
+});
+
+/**
+ * Limpieza aleatoria (firmware_beta): el robot va solo esquivando obstáculos y escalones, sin
+ * mapa. No pasa por el modo lidar a propósito: es la limpieza de "enciéndelo y que no se caiga".
+ */
+dispositivosRouter.post('/:id/limpieza', async (req, res) => {
+  const id = req.params.id;
+  await exigirPropiedad(id, req.user);
+  const body = parse(
+    z.object({ accion: z.enum(['iniciar', 'parar']), minutos: z.number().int().min(1).max(120).default(30) }),
+    req.body,
+  );
+
+  // Un comando MQTT no retenido a un robot desconectado se pierde sin avisar: mejor decirlo.
+  const { rows } = await pool.query<{ en_linea: boolean }>('SELECT en_linea FROM dispositivos WHERE id = $1', [id]);
+  if (!rows[0]?.en_linea) throw new HttpError(409, 'El robot no está en línea: enciéndelo y espera a que conecte.');
+
+  const lidar = estadoDe(id)?.modo ?? 'inactivo';
+  if (body.accion === 'parar') {
+    if (lidar !== 'inactivo') await pararLidar(id); // deja también la sesión de mapeo cerrada
+    else publicar(topico(id, 'comando'), { accion: 'parar' }, { qos: 1 });
+  } else {
+    if (lidar !== 'inactivo') throw new HttpError(409, 'El robot está trabajando en el modo mapa. Páralo antes.');
+    publicar(topico(id, 'comando'), { accion: 'aleatoria', minutos: body.minutos }, { qos: 1 });
+  }
+  res.json({ ok: true });
 });
 
 dispositivosRouter.post('/', async (req, res) => {

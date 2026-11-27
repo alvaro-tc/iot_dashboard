@@ -54,6 +54,15 @@ MANIOBRA_MAXIMA_MS = 40000
 # backend el que vigila que no se escape por una puerta (el robot no conoce el mapa).
 SIN_SERVIDOR_PARA_MS = 10000
 
+# Limpieza aleatoria: acciones en las que el robot navega solo (Navegacion + anticaidas).
+NAVEGANDO = ("limpiar", "aleatoria")
+# Sin suelo bajo NINGUN sensor durante esto: lo han levantado o esta atrapado sobre un hueco.
+# Se para en vez de seguir girando las ruedas en el aire. Un escape normal tarda ~0.7 s.
+SIN_SUELO_PARA_MS = 3000
+# Por debajo de esta bateria la limpieza aleatoria se para sola (los motores tiran la tension
+# y con ella las lecturas; mejor parar con margen que a medio pasillo).
+BATERIA_MINIMA_PCT = 10
+
 # Distancia a la que se aborta un avance (calibracion o reconocimiento) para no empotrarse.
 # 30 y no 25: se piden dos lecturas seguidas (~80 ms cada una) y el robot no frena en seco.
 PARED_CALIBRACION_CM = 30
@@ -84,6 +93,7 @@ class ModoLidar:
         self.muestras = []
         self.ultima_muestra_ms = 0
         self.cerca_pared = 0
+        self.sin_suelo_desde = None
         self.modo_lote = None
         self.calibracion = None
         self.ultimo_comando_ms = time.ticks_ms()
@@ -172,6 +182,19 @@ class ModoLidar:
             self.navegacion.reiniciar(self._pwm(orden, cfg.PWM_MAXIMO))
             return
 
+        if accion == "aleatoria":
+            # Limpieza sin mapa: esquivar obstaculos y escalones hasta que se acabe el tiempo,
+            # la bateria o llegue "parar". No depende del servidor: sigue aunque se caiga la red.
+            try:
+                minutos = max(1, min(120, int(orden.get("minutos", 30))))
+            except (TypeError, ValueError):
+                minutos = 30
+            self.empezar_maniobra("aleatoria", MANIOBRA_MAXIMA_MS)
+            self.duracion_ms = minutos * 60000
+            self.sin_suelo_desde = None
+            self.navegacion.reiniciar(self._pwm(orden, cfg.PWM_MAXIMO))
+            return
+
         print("[beta] accion desconocida:", accion)
 
     def _pwm(self, orden, maximo):
@@ -222,7 +245,19 @@ class ModoLidar:
             self.enviar_lote()
         return d
 
+    def _sin_suelo(self, ahora):
+        if len(self.suelo.huecos()) < len(self.suelo.posiciones):
+            self.sin_suelo_desde = None
+            return False
+        if self.sin_suelo_desde is None:
+            self.sin_suelo_desde = ahora
+        return time.ticks_diff(ahora, self.sin_suelo_desde) > SIN_SUELO_PARA_MS
+
     def enviar_lote(self, fin=False):
+        # La limpieza aleatoria no hace mapa: sus muestras no le sirven al backend.
+        if self.accion == "aleatoria":
+            self.muestras = []
+            return
         if not self.muestras and not fin:
             return
         self.publicar(TOPIC_BARRIDO, {
@@ -253,7 +288,7 @@ class ModoLidar:
         # Una maniobra del dashboard (avanzar, calibrar...) que el anticaidas esta frenando no
         # va a terminar bien: se cierra ya, y el backend ve el fin en vez de esperar al tope.
         # La limpieza no: esa sabe escapar sola (Navegacion).
-        if self.accion != "limpiar" and self.motores.bloqueado:
+        if self.accion not in NAVEGANDO and self.motores.bloqueado:
             print("[suelo] hueco: fin de", self.accion)
             self.terminar_maniobra()
             return
@@ -263,7 +298,11 @@ class ModoLidar:
         self.ultima_muestra_ms = ahora
         distancias = self.muestrear(ahora)
 
-        if self.accion == "limpiar":
+        if self.accion in NAVEGANDO:
+            if self._sin_suelo(ahora):
+                print("[suelo] sin suelo en ningun sensor: levantado o atrapado, se para")
+                self.terminar_maniobra()
+                return
             # La evasion la decide el robot: una orden que llegue tarde por la red no puede ser
             # lo que lo salve de chocar.
             izq, der = self.navegacion.decidir(distancias, INTERVALO_MUESTRA_MS, self.suelo.huecos())
@@ -345,6 +384,9 @@ def main():
         if time.ticks_diff(ahora, ultima_telemetria) >= cfg.INTERVALO_MQTT_MS:
             ultima_telemetria = ahora
             modo.voltaje, modo.porcentaje = modo.sensores.leer_bateria()
+            if modo.accion == "aleatoria" and modo.voltaje > 1 and modo.porcentaje <= BATERIA_MINIMA_PCT:
+                print("[beta] bateria baja: fin de la limpieza")
+                modo.terminar_maniobra()
             modo.publicar(cfg.TOPIC_TELEMETRIA, {
                 "robot_id": cfg.ROBOT_ID,
                 "distancias_cm": modo.sensores.obtener_distancias(),
@@ -362,9 +404,14 @@ def main():
             modo.publicar_estado(progreso)
 
         if not modo.mqtt.conectado:
-            # Reconectar deja las ruedas quietas: una maniobra a medias sin supervision, no.
-            if modo.accion is not None:
+            # Sin red, las maniobras del dashboard se cortan: sin supervision, no. La limpieza
+            # aleatoria sigue: es autonoma y el anticaidas va en el robot.
+            if modo.accion is not None and modo.accion != "aleatoria":
                 modo.terminar_maniobra()
+            if modo.mqtt.va_a_reintentar():
+                # El intento bloquea segundos sin vigilar el suelo: ruedas quietas. La
+                # navegacion las vuelve a mover en la siguiente muestra.
+                modo.motores.detener()
             modo.mqtt.intentar_reconectar()
             if modo.mqtt.conectado:
                 try:

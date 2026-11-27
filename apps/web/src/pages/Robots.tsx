@@ -1,6 +1,6 @@
 // /robots — gestión de la flota: editar, sensores anticaídas, credenciales MQTT y dar de baja.
 import { useState } from 'react';
-import { KeyRound, Pencil, Plus, ShieldCheck, Trash2 } from 'lucide-react';
+import { KeyRound, Pencil, Play, Plus, ShieldCheck, Square, Trash2 } from 'lucide-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, errorMessage } from '../lib/api.ts';
 import { useAuth } from '../lib/auth.tsx';
@@ -207,6 +207,17 @@ export function Robots() {
     onError: (e) => toast(errorMessage(e), 'error'),
   });
 
+  const limpieza = useMutation({
+    mutationFn: ({ id, accion }: { id: string; accion: 'iniciar' | 'parar' }) =>
+      api(`/api/dispositivos/${id}/limpieza`, { method: 'POST', body: { accion } }),
+    onSuccess: (_, { accion }) => {
+      // El estado de verdad llega con el latido del robot (~2 s); se pregunta enseguida.
+      setTimeout(() => void qc.invalidateQueries({ queryKey: ['dispositivos'] }), 2500);
+      toast(accion === 'iniciar' ? 'Limpieza iniciada: 30 minutos, esquivando obstáculos y escalones.' : 'Parando el robot.');
+    },
+    onError: (e) => toast(errorMessage(e), 'error'),
+  });
+
   if (cargando) return <Esqueleto className="h-80" />;
 
   return (
@@ -230,7 +241,13 @@ export function Robots() {
               titulo={r.nombre}
               subtitulo={r.ubicacion || 'Sin ubicación'}
               className={r.id === robotId ? 'ring-2 ring-acento/40' : ''}
-              accion={<Badge tono={r.enLinea ? 'ok' : 'neutro'}>{r.enLinea ? 'En línea' : 'Fuera de línea'}</Badge>}
+              accion={
+                r.limpiando ? (
+                  <Badge tono="vivo">Limpiando</Badge>
+                ) : (
+                  <Badge tono={r.enLinea ? 'ok' : 'neutro'}>{r.enLinea ? 'En línea' : 'Fuera de línea'}</Badge>
+                )
+              }
               pie={
                 <>
                   <button type="button" className="chip" onClick={() => setEditando(r)}>
@@ -295,8 +312,19 @@ export function Robots() {
                   <dd className="font-medium tabular-nums">{r.totalSesiones ?? 0}</dd>
                 </div>
               </dl>
+              {r.enLinea && (
+                <button
+                  type="button"
+                  className={`btn mt-4 w-full ${r.limpiando ? 'btn-peligro' : 'btn-acento'}`}
+                  disabled={limpieza.isPending && limpieza.variables?.id === r.id}
+                  onClick={() => limpieza.mutate({ id: r.id, accion: r.limpiando ? 'parar' : 'iniciar' })}
+                >
+                  {r.limpiando ? <Square className="size-4" aria-hidden /> : <Play className="size-4" aria-hidden />}
+                  {r.limpiando ? 'Parar limpieza' : 'Limpieza aleatoria'}
+                </button>
+              )}
               {r.id !== robotId && (
-                <button type="button" className="btn btn-sm mt-4 w-full" onClick={() => elegir(r.id)}>
+                <button type="button" className="btn btn-sm mt-2 w-full" onClick={() => elegir(r.id)}>
                   Ver en el panel
                 </button>
               )}

@@ -90,6 +90,10 @@ def main():
             mqtt.publicar_telemetria(datos)
 
         mqtt.revisar()
+        if mqtt.va_a_reintentar():
+            # El intento bloquea segundos: con las ruedas quietas no hay borde que vigilar.
+            # La siguiente orden del mando las vuelve a mover.
+            motores.detener()
         mqtt.intentar_reconectar()
         time.sleep_ms(1)
 
