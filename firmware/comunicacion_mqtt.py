@@ -3,6 +3,7 @@
 
 import json
 import time
+from machine import Pin
 import configuracion as cfg
 
 # Entre intentos de reconexion. Cada intento BLOQUEA el bucle (TLS, DNS) hasta varios segundos.
@@ -19,6 +20,8 @@ class ClienteMQTT:
         # al_mensaje(topico, bytes) para el resto de suscripciones (los comandos del beta).
         self.al_config = None
         self.al_mensaje = None
+        # LED de conexion: aqui y no en main porque es lo unico que sabe cuando cambia.
+        self.led = Pin(cfg.PIN_LED, Pin.OUT, value=0)
 
     def conectar(self):
         # Import aqui dentro: umqtt.simple NO viene en el firmware MicroPython base
@@ -52,6 +55,7 @@ class ClienteMQTT:
 
         self.cliente = cliente
         self.conectado = True
+        self.led.value(1)
 
         # La configuracion es retenida: al suscribirse llega la vigente aunque el backend la
         # publicara hace dias. El callback de umqtt.simple es uno por cliente, de ahi _recibir.
@@ -124,6 +128,7 @@ class ClienteMQTT:
 
         self.cliente = None
         self.conectado = False
+        self.led.value(0)
 
     def va_a_reintentar(self):
         # Para parar las ruedas ANTES de un intento: mientras connect() bloquea no se vigila

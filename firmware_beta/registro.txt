@@ -1,0 +1,10 @@
+t=5s sin suelo en ningun sensor: levantado o atrapado
+t=5s fin de aleatoria
+t=7s fin de aleatoria
+t=8s fin de aleatoria
+t=8s fin de avanzar
+t=3s no se pudo salir del borde: parado
+t=3s fin de aleatoria
+t=7s fin de aleatoria
+t=8s fin de aleatoria
+t=8s fin de avanzar

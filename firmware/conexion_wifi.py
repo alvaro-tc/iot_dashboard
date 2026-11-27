@@ -11,6 +11,9 @@ def conectar_wifi():
     wifi.active(True)
 
     if not wifi.isconnected():
+        # Un intento anterior que agoto el tiempo sigue "conectando" por dentro, y connect()
+        # en ese estado falla con "Wifi Internal State Error": se corta antes de reintentar.
+        wifi.disconnect()
         wifi.connect(
             cfg.WIFI_SSID,
             cfg.WIFI_CLAVE

@@ -23,14 +23,39 @@
 import json
 import time
 
+import machine
+
 import configuracion as cfg
 from motores import ControlMotores
 from sensores import LecturaSensores
 from conexion_wifi import conectar_wifi
 from comunicacion_mqtt import ClienteMQTT
 from suelo import SensoresSuelo
-from navegacion import Navegacion
+from navegacion import Navegacion, NavegacionAleatoria
 from calibracion_pared import CalibracionPared
+
+# Diario en el flash del robot. Sin cable USB no hay consola, y es la unica forma de saber
+# despues que paso con pilas: cuantas veces arranco (un reinicio en bucle es falta de
+# corriente), con que bateria, si conecto y por que paro. Se lee con:
+#   mpremote connect COM5 fs cat registro.txt
+# Solo eventos (no cada vuelta) y las ultimas lineas: el flash se gasta con las escrituras.
+REGISTRO = "registro.txt"
+LINEAS_REGISTRO = 60
+
+
+def registrar(texto):
+    print("[registro]", texto)
+    try:
+        try:
+            with open(REGISTRO) as f:
+                lineas = f.read().split(chr(10))[-(LINEAS_REGISTRO - 1):]
+        except OSError:
+            lineas = []
+        lineas.append("t=%ds %s" % (time.ticks_ms() // 1000, texto))
+        with open(REGISTRO, "w") as f:
+            f.write(chr(10).join(lineas))
+    except Exception:
+        pass  # el diario nunca puede tumbar el robot
 
 VERSION_FIRMWARE = cfg.VERSION_FIRMWARE + "-beta"
 
@@ -60,8 +85,10 @@ NAVEGANDO = ("limpiar", "aleatoria")
 # Se para en vez de seguir girando las ruedas en el aire. Un escape normal tarda ~0.7 s.
 SIN_SUELO_PARA_MS = 3000
 # Por debajo de esta bateria la limpieza aleatoria se para sola (los motores tiran la tension
-# y con ella las lecturas; mejor parar con margen que a medio pasillo).
-BATERIA_MINIMA_PCT = 10
+# y con ella las lecturas; mejor parar con margen que a medio pasillo). None = desactivado:
+# ahora la bateria no esta cableada al ADC y el pin lee basura (siempre 0%), lo que pararia
+# toda limpieza nada mas empezar. Volver a 10 cuando el divisor este conectado y calibrado.
+BATERIA_MINIMA_PCT = None
 
 # Distancia a la que se aborta un avance (calibracion o reconocimiento) para no empotrarse.
 # 30 y no 25: se piden dos lecturas seguidas (~80 ms cada una) y el robot no frena en seco.
@@ -80,6 +107,7 @@ class ModoLidar:
         self.motores.suelo = self.suelo
         self.sensores = LecturaSensores()
         self.navegacion = Navegacion()
+        self.aleatoria = NavegacionAleatoria()
         self.mqtt = ClienteMQTT()
         self.mqtt.al_mensaje = self._al_recibir
         self.mqtt.al_config = lambda datos: self.suelo.aplicar_config(datos.get("sensoresSuelo"))
@@ -118,6 +146,8 @@ class ModoLidar:
             print("[beta] comando ilegible")
             return
         self.ultimo_comando_ms = time.ticks_ms()
+        if orden.get("accion") != "parar" or self.accion is not None:
+            registrar("orden %s" % orden.get("accion"))
         self.ejecutar(orden)
 
     def publicar(self, topico, datos):
@@ -189,10 +219,17 @@ class ModoLidar:
                 minutos = max(1, min(120, int(orden.get("minutos", 30))))
             except (TypeError, ValueError):
                 minutos = 30
+            # Al pulsar el boton el robot esta en el suelo: es cuando se aprende el nivel normal
+            # de cada TCRT5000 (ver suelo.calibrar). Si baila, no se arranca sin anticaidas.
+            self.motores.detener()
+            if not self.suelo.calibrar():
+                registrar("sensores de suelo inestables: no se limpia")
+                self.publicar_estado()
+                return
             self.empezar_maniobra("aleatoria", MANIOBRA_MAXIMA_MS)
             self.duracion_ms = minutos * 60000
             self.sin_suelo_desde = None
-            self.navegacion.reiniciar(self._pwm(orden, cfg.PWM_MAXIMO))
+            self.aleatoria.reiniciar()
             return
 
         print("[beta] accion desconocida:", accion)
@@ -218,6 +255,7 @@ class ModoLidar:
     def terminar_maniobra(self):
         if self.accion is None:
             return
+        registrar("fin de %s" % self.accion)
         self.motores.detener()
         self.enviar_lote(fin=True)
         print("[beta] fin de", self.accion)
@@ -295,12 +333,27 @@ class ModoLidar:
 
         if time.ticks_diff(ahora, self.ultima_muestra_ms) < INTERVALO_MUESTRA_MS:
             return
+        # Tiempo real desde la muestra anterior: la terna tarda ~110 ms, no INTERVALO_MUESTRA_MS,
+        # y las maniobras temporizadas de la limpieza aleatoria duraban el doble.
+        dt = time.ticks_diff(ahora, self.ultima_muestra_ms)
         self.ultima_muestra_ms = ahora
         distancias = self.muestrear(ahora)
 
-        if self.accion in NAVEGANDO:
+        if self.accion == "aleatoria":
             if self._sin_suelo(ahora):
-                print("[suelo] sin suelo en ningun sensor: levantado o atrapado, se para")
+                registrar("sin suelo en ningun sensor: levantado o atrapado")
+                self.terminar_maniobra()
+                return
+            ruedas = self.aleatoria.decidir(distancias, dt, self.suelo.huecos())
+            if ruedas is None:
+                registrar("no se pudo salir del borde: parado")
+                self.terminar_maniobra()
+                return
+            self.motores.establecer_velocidades(*ruedas)
+
+        elif self.accion == "limpiar":
+            if self._sin_suelo(ahora):
+                registrar("sin suelo en ningun sensor: levantado o atrapado")
                 self.terminar_maniobra()
                 return
             # La evasion la decide el robot: una orden que llegue tarde por la red no puede ser
@@ -343,20 +396,26 @@ class ModoLidar:
 def main():
     print("[beta] modo lidar", VERSION_FIRMWARE)
     modo = ModoLidar()
+    # La bateria ANTES de encender el WiFi: si el siguiente arranque llega a los pocos segundos
+    # sin "wifi ok" por medio, el pico del WiFi tumbo la tension (brownout).
+    voltaje, porcentaje = modo.sensores.leer_bateria()
+    registrar("arranque %s, causa %s, bateria %.2f V (%d%%)" % (
+        VERSION_FIRMWARE, machine.reset_cause(), voltaje, porcentaje))
 
     try:
         conectar_wifi()
+        registrar("wifi ok (%s)" % cfg.WIFI_SSID)
     except Exception as error:
         # Sin red no hay nada que hacer en este modo (las ordenes vienen del dashboard), pero
         # tampoco se cuelga: se queda reintentando con los motores parados.
-        print("[beta] Wi-Fi no disponible:", error)
+        registrar("wifi no disponible (%s): %s" % (cfg.WIFI_SSID, error))
 
     try:
         modo.conectar_mqtt()
-        print("[beta] MQTT conectado")
+        registrar("servidor conectado")
     except Exception as error:
         modo.mqtt.desconectar()
-        print("[beta] MQTT no disponible:", error)
+        registrar("servidor no disponible: %s" % error)
 
     ultima_telemetria = time.ticks_ms()
     ultimo_estado = time.ticks_ms()
@@ -384,8 +443,9 @@ def main():
         if time.ticks_diff(ahora, ultima_telemetria) >= cfg.INTERVALO_MQTT_MS:
             ultima_telemetria = ahora
             modo.voltaje, modo.porcentaje = modo.sensores.leer_bateria()
-            if modo.accion == "aleatoria" and modo.voltaje > 1 and modo.porcentaje <= BATERIA_MINIMA_PCT:
-                print("[beta] bateria baja: fin de la limpieza")
+            if (BATERIA_MINIMA_PCT is not None and modo.accion == "aleatoria" and modo.voltaje > 1
+                    and modo.porcentaje <= BATERIA_MINIMA_PCT):
+                registrar("bateria baja (%.2f V, %d%%): fin de la limpieza" % (modo.voltaje, modo.porcentaje))
                 modo.terminar_maniobra()
             modo.publicar(cfg.TOPIC_TELEMETRIA, {
                 "robot_id": cfg.ROBOT_ID,
@@ -393,6 +453,7 @@ def main():
                 "bateria_v": modo.voltaje,
                 "bateria_porcentaje": modo.porcentaje,
                 "motores": modo.motores.obtener_estado(),
+                "suelo": modo.suelo.estado(),
             })
 
         # 6. Latido del estado de mapeo, para que el panel sepa que sigue vivo.
@@ -408,12 +469,21 @@ def main():
             # aleatoria sigue: es autonoma y el anticaidas va en el robot.
             if modo.accion is not None and modo.accion != "aleatoria":
                 modo.terminar_maniobra()
-            if modo.mqtt.va_a_reintentar():
-                # El intento bloquea segundos sin vigilar el suelo: ruedas quietas. La
-                # navegacion las vuelve a mover en la siguiente muestra.
-                modo.motores.detener()
-            modo.mqtt.intentar_reconectar()
+            # Durante la limpieza aleatoria no se reintenta: cada intento bloquea hasta ~10 s y
+            # pararia el robot cada pocos segundos. Se reconecta en cuanto termine.
+            if modo.accion != "aleatoria":
+                if modo.mqtt.va_a_reintentar():
+                    # El intento bloquea sin vigilar el suelo: ruedas quietas. Y el WiFi tambien
+                    # se reintenta: si no estaba al arrancar (el hotspot se encendio despues),
+                    # sin esto el robot no conectaria hasta reiniciarlo.
+                    modo.motores.detener()
+                    try:
+                        conectar_wifi()
+                    except OSError as error:
+                        print("[beta] Wi-Fi no disponible:", error)
+                modo.mqtt.intentar_reconectar()
             if modo.mqtt.conectado:
+                registrar("servidor reconectado")
                 try:
                     modo.mqtt.cliente.subscribe(TOPIC_COMANDO, qos=1)
                     modo.publicar_estado()

@@ -38,13 +38,19 @@ correr(300); assert ruedas()[0]>0 and ruedas()[0]==ruedas()[1], ('avanza recto',
 pi.v=HUECO
 correr(60)
 iz,de=ruedas(); assert (iz+de)/2<=0, ('con hueco delante no avanza', iz, de)
-correr(300); assert ruedas()[0]<0 and ruedas()[1]<0, ('se aleja hacia atras', ruedas())
+correr(120); assert ruedas()[0]<0 and ruedas()[1]<0, ('se aleja hacia atras', ruedas())
 pi.v=SUELO  # al retroceder el sensor vuelve al suelo
-correr(sys.modules['navegacion'].ALEJARSE_SUELO_MS)
+NA=sys.modules['navegacion'].NavegacionAleatoria
+atras,giro=NA.ESCAPE_BORDE_MS[0]
+correr(atras-120)
 iz,de=ruedas(); assert iz>0>de, ('gira a la derecha, lejos del hueco', iz, de)
-correr(sys.modules['navegacion'].GIRO_SUELO_MS+200)
+correr(giro+300)
 assert ruedas()[0]>0 and ruedas()[0]==ruedas()[1], ('retoma el avance', ruedas())
 assert m.accion=='aleatoria', 'la limpieza sigue'
+
+# La telemetria lleva el estado del suelo para el widget del dashboard.
+m.publicar=lambda t,d: publicados.append((t,d))
+assert m.suelo.estado()=={'izquierdo':False,'derecho':False}, m.suelo.estado()
 
 # Sin red: sigue limpiando (y no manda lotes de mapa en ningun momento).
 assert not any(t==g['TOPIC_BARRIDO'] for t,_ in publicados), 'aleatoria no publica barridos'

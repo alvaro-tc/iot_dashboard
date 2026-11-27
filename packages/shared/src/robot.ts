@@ -83,6 +83,8 @@ export interface TelemetriaMqtt {
     izquierda_pwm: number;
     derecha_pwm: number;
   };
+  /** TCRT5000 anticaídas (firmware_beta): true = ese sensor ve hueco. */
+  suelo?: Record<string, boolean>;
 }
 
 /** Lo que el backend reenvía por Socket.IO: ya normalizado y con metadatos del servidor. */
@@ -96,6 +98,11 @@ export interface Lectura {
   movimientoDerecha: number;
   bateriaVoltios: number;
   bateriaPorcentaje: number;
+  /**
+   * Anticaídas, por sensor: true = hueco (sin suelo debajo). Solo en vivo, no se guarda en la
+   * base; ausente si el firmware no lo manda. Es digital (salida DO): no hay distancia en cm.
+   */
+  suelo?: Record<string, boolean>;
   /** Momento en que el backend recibió la lectura, en ms. */
   creadoEn: number;
 }

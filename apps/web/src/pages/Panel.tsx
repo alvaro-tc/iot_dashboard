@@ -69,6 +69,7 @@ import { TarjetaActividadMotor } from '../components/TarjetaActividadMotor.tsx';
 import { TarjetaMapa } from '../components/TarjetaMapa.tsx';
 import { TarjetaRadar } from '../components/TarjetaRadar.tsx';
 import { TarjetaSesiones } from '../components/TarjetaSesiones.tsx';
+import { TarjetaSuelo } from '../components/TarjetaSuelo.tsx';
 import { ErrorConReintento, Esqueleto, Modal, Segmentado, Vacio } from '../components/ui.tsx';
 
 /** Id de la miniatura del contador: no está en el tablero, así que sale con la métrica de fábrica. */
@@ -563,6 +564,8 @@ export function Panel() {
         return <TarjetaDistancias solo="derecho" />;
       case 'barras-distancia':
         return <TarjetaBarrasDistancia id={id} />;
+      case 'suelo':
+        return <TarjetaSuelo />;
       case 'mapa':
         // Si le quitaron el permiso teniendo el widget puesto, su caja sigue guardada pero no
         // se dibuja nada: no se puede deducir que exista algo ahí.

@@ -10,6 +10,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, t
 import type { Layout } from 'react-grid-layout';
 import {
   Activity,
+  ArrowDownToLine,
   BarChart3,
   BatteryCharging,
   CalendarClock,
@@ -105,6 +106,7 @@ export const TARJETAS_PANEL = [
     caja: { x: 18, y: 6, w: 6, h: 4 },
     min: { w: 4, h: 3 },
   },
+  { id: 'suelo', texto: 'Sensores de suelo', Icono: ArrowDownToLine, caja: { x: 0, y: 10, w: 6, h: 4 }, min: { w: 4, h: 3 } },
   // Modo lidar. Solo aparece en el catálogo de quien tiene el permiso (ver Panel.tsx): a los
   // demás no se les ofrece ni se les dibuja, así que no se enteran de que existe.
   { id: 'mapa', texto: 'Mapa de la habitación', Icono: Map, caja: { x: 0, y: 0, w: 10, h: 6 }, min: { w: 5, h: 3 } },

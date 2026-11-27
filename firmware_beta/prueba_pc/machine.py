@@ -15,3 +15,5 @@ class ADC:
     def width(s,a): pass
     def read_uv(s): return 1_800_000
 def time_pulse_us(*a): return 100*58  # 100 cm: camino libre
+
+def reset_cause(): return 1

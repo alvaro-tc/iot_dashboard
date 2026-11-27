@@ -29,6 +29,7 @@ export const telemetriaSchema = z.object({
   bateria_v: z.number().min(0).max(20),
   bateria_porcentaje: z.number().int().min(0).max(100).optional(),
   motores: z.object({ izquierda_pwm: pwm, derecha_pwm: pwm }),
+  suelo: z.record(z.string().max(32), z.boolean()).optional(),
 });
 
 interface EstadoRobot {
@@ -96,6 +97,7 @@ export async function procesarTelemetria(
     bateriaVoltios: bruto.bateria_v,
     // El robot ya manda el porcentaje; si no lo trae, se deduce del voltaje.
     bateriaPorcentaje: bruto.bateria_porcentaje ?? bateriaPorcentaje(bruto.bateria_v),
+    ...(bruto.suelo && { suelo: bruto.suelo }),
     creadoEn: recibidoEn,
   };
 

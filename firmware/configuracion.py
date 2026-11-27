@@ -64,13 +64,14 @@ SENSORES = (
 )
 
 # ---------- TCRT5000 (anticaidas) ----------
-# Formato: (nombre, pin de la salida digital DO del modulo). Tienen que ser pines CON pull-up
-# interno (no 34-39): se activa, y asi un cable suelto lee 1 = "hueco" y el robot se niega a
-# avanzar, en vez de flotar y poder leer "hay suelo" sobre un escalon. 15 es de arranque, pero
-# solo silencia el log de arranque si esta a 0 al encender: inofensivo.
+# Formato: (nombre, pin de la salida digital DO del modulo).
+# OJO: 34-39 son solo-entrada y NO tienen pull-up interno. El modulo trae el suyo, asi que
+# mientras el modulo este conectado no hay problema; pero si se suelta el cable de DO, el pin
+# flota y puede leer "hay suelo" sobre un escalon. Revisa ese cable antes de cada prueba (o
+# pon una resistencia de 10k de DO a 3.3 V en la placa). En un pin < 34 se activa el pull-up.
 SENSORES_SUELO = (
-    ("izquierdo", 33),
-    ("derecho", 15),
+    ("izquierdo", 36),
+    ("derecho", 35),
 )
 
 # Nivel de DO cuando NO hay suelo debajo. En los modulos tipicos (LM393) DO esta en 0 con
@@ -91,6 +92,10 @@ POSICION_SUELO = {
     "izquierdo": (10, -13),
     "derecho": (10, 13),
 }
+
+# ---------- LED de conexion ----------
+# Encendido = conectado al servidor (MQTT). Apagado = sin conexion o reconectando.
+PIN_LED = 33
 
 # ---------- Batería ----------
 PIN_BATERIA_ADC = 34

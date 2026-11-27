@@ -27,19 +27,54 @@ class SensoresSuelo:
         # `pines` solo para la prueba en el PC: {nombre: objeto con value()}.
         if pines is None:
             from machine import Pin
-            # PULL_UP: sin modulo el pin lee 1 = hueco (ver SENSORES_SUELO).
-            pines = {nombre: Pin(pin, Pin.IN, Pin.PULL_UP) for nombre, pin in cfg.SENSORES_SUELO}
+            # PULL_UP donde existe (pines < 34): sin modulo, el pin lee 1 = hueco. Los 34-39
+            # no lo tienen y dependen del pull-up del propio modulo (ver SENSORES_SUELO).
+            pines = {
+                nombre: Pin(pin, Pin.IN, Pin.PULL_UP) if pin < 34 else Pin(pin, Pin.IN)
+                for nombre, pin in cfg.SENSORES_SUELO
+            }
         self.pines = pines
         self.posiciones = {nombre: tuple(p) for nombre, p in cfg.POSICION_SUELO.items()}
         self.seguidas = {nombre: 0 for nombre in pines}
         self.vacio = {nombre: False for nombre in pines}
+        # Nivel de DO que significa "hueco", por sensor. Lo aprende calibrar(); hasta entonces
+        # el de configuracion.py.
+        self.nivel_hueco = {nombre: cfg.SUELO_NIVEL_HUECO for nombre in pines}
+
+    def calibrar(self, muestras=31, minimo=26, pausa=None):
+        # Como el sketch de referencia: con el robot SOBRE EL SUELO, cada sensor aprende su
+        # nivel normal, y hueco es el contrario. Asi da igual si el modulo es activo a 0 o a 1
+        # (con el nivel fijo al reves, el robot no veia nunca un escalon). Devuelve False si
+        # alguna senal baila: mejor no limpiar que limpiar sin anticaidas.
+        if pausa is None:
+            import time
+            pausa = lambda: time.sleep_ms(15)
+        altos = {nombre: 0 for nombre in self.pines}
+        for _ in range(muestras):
+            for nombre, pin in self.pines.items():
+                altos[nombre] += pin.value()
+            pausa()
+        ok = True
+        for nombre, n in altos.items():
+            normal = 1 if n * 2 >= muestras else 0
+            self.nivel_hueco[nombre] = 1 - normal
+            estable = max(n, muestras - n)
+            print("[suelo]", nombre, "suelo =", normal, "estable", estable, "/", muestras)
+            ok = ok and estable >= minimo
+        self.seguidas = {nombre: 0 for nombre in self.pines}
+        self.vacio = {nombre: False for nombre in self.pines}
+        return ok
+
+    def estado(self):
+        # Para la telemetria: True = ese sensor ve hueco.
+        return dict(self.vacio)
 
     def actualizar(self):
         # Hueco = SUELO_LECTURAS lecturas seguidas sin reflejo: una mota de polvo o una junta
         # oscura entre baldosas no puede frenar el robot. Leer un pin cuesta microsegundos, asi
         # que se lee en cada vuelta del bucle.
         for nombre, pin in self.pines.items():
-            if pin.value() == cfg.SUELO_NIVEL_HUECO:
+            if pin.value() == self.nivel_hueco[nombre]:
                 self.seguidas[nombre] += 1
             else:
                 self.seguidas[nombre] = 0
@@ -119,6 +154,15 @@ def demo():
     pi.nivel = 1 - cfg.SUELO_NIVEL_HUECO
     s.actualizar()
     assert s.filtrar(-150, -150) == (-150, -150)
+
+    # Calibrar con un modulo al reves (0 = hueco): aprende el nivel y detecta el hueco igual.
+    pi.nivel = pd.nivel = 1
+    assert s.calibrar(pausa=lambda: None)
+    assert s.nivel_hueco == {"izquierdo": 0, "derecho": 0}
+    pi.nivel = 0
+    for _ in range(cfg.SUELO_LECTURAS):
+        s.actualizar()
+    assert s.estado() == {"izquierdo": True, "derecho": False}
     print("ok: los sensores de suelo filtran lo que deben")
 
 
