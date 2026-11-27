@@ -82,6 +82,12 @@ export const ultimoEco = (lecturas: Lectura[], sensor: Sensor): number | null =>
   return d === null ? null : d * US_POR_CM;
 };
 
+/** Estado del sensor de piso en la última lectura: 'Piso', 'Hueco' o '—' si no llega. */
+export const estadoPiso = (lecturas: Lectura[], sensor: 'izquierdo' | 'derecho'): string => {
+  const v = lecturas.at(-1)?.suelo?.[sensor];
+  return v === undefined ? '—' : v ? 'Hueco' : 'Piso';
+};
+
 /** Catálogo del contador. `calc` devuelve el número ya escrito, con su unidad. */
 export const METRICAS = [
   {
@@ -158,6 +164,20 @@ export const METRICAS = [
     texto: `Distancia ${NOMBRE_SENSOR.derecho}`,
     alcance: 'Última lectura',
     calc: ({ lecturas }: Contexto) => cm(ultimaDistancia(lecturas, 'derecho')),
+  },
+  // Sensores anticaídas (TCRT5000). Van por la salida digital DO: solo saben si hay piso o un
+  // hueco, no a cuántos cm está. Sin el dato (firmware que no lo manda) se escribe '—'.
+  {
+    valor: 'suelo-izquierdo',
+    texto: 'Piso izquierdo',
+    alcance: 'Última lectura',
+    calc: ({ lecturas }: Contexto) => estadoPiso(lecturas, 'izquierdo'),
+  },
+  {
+    valor: 'suelo-derecho',
+    texto: 'Piso derecho',
+    alcance: 'Última lectura',
+    calc: ({ lecturas }: Contexto) => estadoPiso(lecturas, 'derecho'),
   },
   // El mismo valor sin convertir, para contrastar contra el sensor: se elige uno u otro en el
   // mismo desplegable, así que un contador puede ir en cm y el de al lado en crudo.

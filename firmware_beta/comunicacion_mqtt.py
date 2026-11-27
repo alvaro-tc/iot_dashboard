@@ -9,6 +9,21 @@ import configuracion as cfg
 # Entre intentos de reconexion. Cada intento BLOQUEA el bucle (TLS, DNS) hasta varios segundos.
 REINTENTO_MS = 5000
 
+# Lo maximo que puede bloquear cada paso de la conexion (TCP, TLS, CONNACK).
+TIMEOUT_CONEXION_S = 10
+
+
+class _SocketConTimeout:
+    # Hace de modulo `socket` para umqtt.simple: lo mismo, pero cada socket nace con timeout.
+    import socket as _s
+    getaddrinfo = _s.getaddrinfo
+
+    @staticmethod
+    def socket(*args):
+        s = _SocketConTimeout._s.socket(*args)
+        s.settimeout(TIMEOUT_CONEXION_S)
+        return s
+
 
 class ClienteMQTT:
 
@@ -27,7 +42,13 @@ class ClienteMQTT:
         # Import aqui dentro: umqtt.simple NO viene en el firmware MicroPython base
         # (instalar con mip.install("umqtt.simple")). Si falta, el ImportError lo
         # recoge quien llama a conectar() y el robot sigue funcionando sin telemetria.
+        import umqtt.simple
         from umqtt.simple import MQTTClient
+
+        # umqtt abre su socket SIN timeout: si el hotspot se cuelga a medio TLS, connect() no
+        # vuelve nunca y el robot se queda "desconectado" para siempre sin reintentar. Se le da
+        # un socket con timeout; check_msg() lo vuelve a poner bloqueante despues, como antes.
+        umqtt.simple.socket = _SocketConTimeout
 
         cliente = MQTTClient(
             client_id=cfg.MQTT_CLIENTE_ID,

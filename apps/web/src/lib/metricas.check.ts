@@ -12,6 +12,7 @@ import {
   velocidadAgregada,
   velocidadEnVivo,
   ultimaDistancia,
+  estadoPiso,
   ultimoEco,
   US_POR_CM,
 } from './metricas.ts';
@@ -125,3 +126,12 @@ assert.deepEqual(velocidadEnVivo([l(0, 180, -120)], 'derecho'), [{ x: 0, y: -120
 }
 
 console.log('metricas.check.ts ok');
+
+// Piso: 'Hueco' si ese sensor no ve suelo, 'Piso' si lo ve, '—' si el firmware no lo manda.
+{
+  const l = (suelo?: Record<string, boolean>) => ({ creadoEn: 0, suelo }) as never;
+  assert.equal(estadoPiso([l({ izquierdo: true, derecho: false })], 'izquierdo'), 'Hueco');
+  assert.equal(estadoPiso([l({ izquierdo: true, derecho: false })], 'derecho'), 'Piso');
+  assert.equal(estadoPiso([l()], 'izquierdo'), '—');
+  assert.equal(estadoPiso([], 'derecho'), '—');
+}

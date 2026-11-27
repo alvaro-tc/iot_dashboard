@@ -15,7 +15,7 @@ time.ticks_ms=lambda: RELOJ[0]
 time.ticks_diff=lambda a,b: a-b
 def dormir(ms): RELOJ[0]+=ms
 time.sleep_ms=dormir; time.sleep_us=lambda us: None
-src=open(os.path.join(BETA, 'main.py'),encoding='utf-8').read().rsplit('\nmain()',1)[0]
+src=open(os.path.join(BETA, 'app.py'),encoding='utf-8').read().rsplit('\nmain()',1)[0]
 g={'__name__':'beta'}; exec(compile(src,'main.py','exec'),g)
 import configuracion as cfg
 m=g['ModoLidar']()

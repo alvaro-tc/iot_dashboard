@@ -5,6 +5,7 @@
 WIFI_SSID = "redmi2"
 WIFI_CLAVE = "31197311"
 
+
 MQTT_SERVIDOR = "iot-dashboard.tumype.com"
 MQTT_PUERTO = 8883
 # El 8883 del VPS es TLS (ver infra/mosquitto/roomba.conf); el 1883 solo escucha en
@@ -17,7 +18,7 @@ MQTT_TLS = True
 #   - el prefijo de sus topicos: roomba/{ROBOT_ID}/...
 # La ACL de Mosquitto solo le deja hablar bajo ese prefijo, asi que tiene que coincidir
 # exactamente con el id que muestra el dashboard al dar de alta el robot.
-ROBOT_ID = "roomba-8h605el4"
+ROBOT_ID      = "roomba-8h605el4"
 MQTT_USUARIO = ROBOT_ID
 MQTT_CLAVE = "vG_uv8qzb0A8M4EVJWqZj_snUfqvenxG"
 MQTT_CLIENTE_ID = ROBOT_ID
