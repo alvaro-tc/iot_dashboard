@@ -6,3 +6,5 @@ mosquitto/passwd.tmp
 mosquitto/mosquitto.db
 firmware/config.py
 var/
+__pycache__/
+*.pyc

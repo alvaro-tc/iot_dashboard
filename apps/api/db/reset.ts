@@ -3,7 +3,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { RobotSimulado, bateriaPorcentaje, type Configuracion } from '@iot/shared';
+import { CONFIG_POR_DEFECTO, RobotSimulado, bateriaPorcentaje, type Configuracion } from '@iot/shared';
 import { pool } from '../src/db.ts';
 import { addDevice, syncBroker } from '../src/mqtt/broker-credentials.ts';
 import { cifrarToken } from '../src/token-robot.ts';
@@ -39,6 +39,7 @@ try {
 
   for (const s of sesiones) {
     const config: Configuracion = {
+      ...CONFIG_POR_DEFECTO,
       velocidadBase: s.velocidad_base,
       angulosSensores: s.angulos_sensores,
     };

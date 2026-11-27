@@ -157,7 +157,13 @@ export function Registro() {
               onChange={(e) => setAcepta(e.target.checked)}
               aria-invalid={!!errores.acepta}
             />
-            Acepto los términos del servicio y el tratamiento de los datos de telemetría de mis robots.
+            <span>
+              Acepto los términos del servicio y la{' '}
+              <Link to="/privacidad" target="_blank" className="font-medium text-acento">
+                política de privacidad
+              </Link>
+              .
+            </span>
           </label>
           {errores.acepta && <p className="error-campo">{errores.acepta}</p>}
 

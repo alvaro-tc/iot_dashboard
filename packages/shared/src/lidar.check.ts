@@ -34,6 +34,7 @@ import {
   separacionEfectivaCm,
   avanzarPose,
   velocidadDeAvance,
+  calibracionContraPared,
   type GeometriaRobot,
   type MuestraBarrido,
   type Pose,
@@ -226,6 +227,28 @@ comprobar(
       `primer barrido con el punto marcado en (${real.x}, ${real.y})`,
       err < 25 && anguloOk,
       `error ${err.toFixed(0)} cm / ${errAng.toFixed(0)}°, residuo ${r.error.toFixed(1)} cm${enElCentro ? ' (en el centro: 180° es válido)' : ''}`,
+    );
+  }
+
+  // CON ORIENTACIÓN MARCADA (el cliente gira el robot en el plano, con 20-30° de error): ahora
+  // sí se exige el ángulo incluso en el centro exacto, que es justo el caso que la posición sola
+  // no podía resolver.
+  for (const [real, pista] of [
+    [{ x: 250, y: 200, th: 285 }, 305],
+    [{ x: 90, y: 80, th: 200 }, 175],
+    [{ x: 420, y: 330, th: 15 }, 350],
+  ] as [Pose, number][]) {
+    const muestras = barridoSimulado(real, mundo, 60, { semilla: 31, vueltas: 1.2 });
+    const r = encajarGlobal(puntosDeBarrido(muestras, centro, 60, geo), paredes, SALA_RECT, centro, {
+      cerca: { x: real.x + 28, y: real.y - 24 },
+      th: pista,
+    });
+    const err = Math.hypot(r.pose.x - real.x, r.pose.y - real.y);
+    const errAng = Math.abs(difAngular(r.pose.th, real.th));
+    comprobar(
+      `primer barrido con punto y orientación (${pista}°) en (${real.x}, ${real.y})`,
+      err < 25 && errAng < 10,
+      `error ${err.toFixed(0)} cm / ${errAng.toFixed(0)}°`,
     );
   }
 
@@ -573,6 +596,83 @@ comprobar(
   'calibración por defecto en rango',
   CALIBRACION_POR_DEFECTO.pwmGiro > 0 && CALIBRACION_POR_DEFECTO.pwmGiro <= 255 && CALIBRACION_POR_DEFECTO.medidoEn === null,
 );
+
+// Calibración contra la pared: sensores montados torcidos (-38° y +50°, no ±45°), robot a 80 cm
+// de una pared, girando a 70°/s. El backend solo conoce la geometría NOMINAL y tiene que sacar
+// los ángulos reales, los grados/s y los cm/s de las muestras de cada fase.
+{
+  const real: GeometriaRobot = {
+    ...geo,
+    sensores: {
+      izquierdo: { ...geo.sensores.izquierdo, anguloDeg: -38 },
+      central: geo.sensores.central,
+      derecho: { ...geo.sensores.derecho, anguloDeg: 50 },
+    },
+  };
+  const mundo = paredesDe({ vertices: rectangulo(400, 300), puertas: [] });
+  const rnd = prng(77);
+  const medida = (x: number, y: number, th: number): MuestraBarrido => {
+    const m: MuestraBarrido = { dt: 0, izquierdo: null, central: null, derecho: null };
+    const c = Math.cos(radianes(th));
+    const s = Math.sin(radianes(th));
+    for (const sensor of SENSORES) {
+      const mont = real.sensores[sensor];
+      const d = rayo(x + mont.x * c - mont.y * s, y + mont.x * s + mont.y * c, th + mont.anguloDeg, mundo);
+      m[sensor] = d > DIST_MAX_CM || rnd() < 0.03 ? null : Math.round((d + (rnd() - 0.5) * 2) * 10) / 10;
+    }
+    return m;
+  };
+  // Robot en (300, 150) mirando a la pared x=400. Empieza "centrado" como lo deja el firmware:
+  // donde izquierdo == derecho, que con sensores asimétricos NO es mirar perpendicular.
+  const x0 = 300;
+  const y0 = 150;
+  let th0 = 0;
+  let mejor = Infinity;
+  for (let th = -20; th <= 20; th += 0.05) {
+    const m = { ...real.sensores };
+    const d = (sn: 'izquierdo' | 'derecho') => {
+      const c = Math.cos(radianes(th)), s = Math.sin(radianes(th));
+      return rayo(x0 + m[sn].x * c - m[sn].y * s, y0 + m[sn].x * s + m[sn].y * c, th + m[sn].anguloDeg, mundo);
+    };
+    const dif = Math.abs(d('izquierdo') - d('derecho'));
+    if (dif < mejor) {
+      mejor = dif;
+      th0 = th;
+    }
+  }
+  const omega = 70;
+  const T = 360000 / omega;
+  const fases = {
+    pared_medir: Array.from({ length: 18 }, (_, i) => ({ ...medida(x0, y0, th0), dt: i * 80 })),
+    // Muestras cada 80 ms (lo que tarda la terna con las pausas), y se pasa un poco al frenar.
+    pared_giro: Array.from({ length: Math.ceil((T + 150) / 80) }, (_, i) => ({
+      ...medida(x0, y0, th0 + (omega * i * 80) / 1000),
+      dt: i * 80,
+    })),
+    // Avance a 22 cm/s desde 300 hasta 30 cm de la pared, y vuelta atrás a 20 cm/s.
+    pared_avance: Array.from({ length: 50 }, (_, i) => ({ ...medida(x0 + 22 * i * 0.08, y0, th0), dt: i * 80 })),
+    pared_retroceso: Array.from({ length: 50 }, (_, i) => ({ ...medida(x0 + 88 - 20 * i * 0.08, y0, th0), dt: i * 80 })),
+  };
+  const r = calibracionContraPared(fases, geo);
+  comprobar(
+    'pared: grados por segundo de una vuelta',
+    r.gradosPorSegundo !== null && Math.abs(r.gradosPorSegundo - omega) / omega < 0.02,
+    `medido ${r.gradosPorSegundo}°/s (real ${omega})`,
+  );
+  comprobar(
+    'pared: ángulo real de cada sensor',
+    Math.abs((r.angulos.izquierdo ?? 0) - -38) < 3 && Math.abs((r.angulos.derecho ?? 0) - 50) < 3,
+    `izquierdo ${r.angulos.izquierdo}° (real -38), derecho ${r.angulos.derecho}° (real 50)`,
+  );
+  comprobar(
+    'pared: distancia y velocidades',
+    r.distanciaParedCm !== null &&
+      Math.abs(r.distanciaParedCm - 100) < 4 &&
+      Math.abs((r.cmPorSegundo ?? 0) - 22) < 1.5 &&
+      Math.abs((r.cmPorSegundoAtras ?? 0) - 20) < 1.5,
+    `pared a ${r.distanciaParedCm} cm (real ~100), ${r.cmPorSegundo} cm/s adelante (22), ${r.cmPorSegundoAtras} atrás (20)`,
+  );
+}
 
 console.log(fallos ? `\n${fallos} comprobación(es) fallidas` : '\ntodo ok');
 process.exit(fallos ? 1 : 0);

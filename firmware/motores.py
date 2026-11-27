@@ -30,6 +30,13 @@ class ControlMotores:
         self.velocidad_izquierda = 0
         self.velocidad_derecha = 0
 
+        # Anticaidas (suelo.SensoresSuelo), lo engancha main.py. Va aqui porque por aqui pasan
+        # TODAS las ordenes de ruedas: nadie puede saltarselo. `pedido` es la ultima orden sin
+        # filtrar, para devolverla tal cual en cuanto vuelve el suelo.
+        self.suelo = None
+        self.pedido = (0, 0)
+        self.bloqueado = False
+
         self.stby.value(1)
         self.detener()
 
@@ -78,6 +85,30 @@ class ControlMotores:
         return velocidad
 
     def establecer_velocidades(self, izquierda, derecha):
+        self.pedido = (self.limitar_pwm(izquierda), self.limitar_pwm(derecha))
+        self._establecer(*self._filtrado())
+
+    def vigilar_suelo(self):
+        # Llamar en cada vuelta del bucle: una orden de avanzar sigue en marcha hasta la
+        # siguiente, y el borde de la escalera puede llegar entre las dos. Solo toca el
+        # puente H si el filtro cambia algo (aparece o se va un hueco).
+        if self.suelo is None:
+            return
+        self.suelo.actualizar()
+        izquierda, derecha = self._filtrado()
+        if (izquierda, derecha) != (self.velocidad_izquierda, self.velocidad_derecha):
+            if self.bloqueado:
+                print("[suelo] hueco: orden", self.pedido, "->", (izquierda, derecha))
+            self._establecer(izquierda, derecha)
+
+    def _filtrado(self):
+        izquierda, derecha = self.pedido
+        if self.suelo is not None:
+            izquierda, derecha = self.suelo.filtrar(izquierda, derecha)
+        self.bloqueado = (izquierda, derecha) != self.pedido
+        return izquierda, derecha
+
+    def _establecer(self, izquierda, derecha):
         self.velocidad_izquierda = self.aplicar_motor(
             izquierda,
             self.ain1,

@@ -2,6 +2,7 @@ import bcrypt from 'bcrypt';
 import { Router } from 'express';
 import { z } from 'zod';
 import { requireAuth, signToken } from '../auth.ts';
+import { eliminarCuenta } from '../cuentas.ts';
 import { pool } from '../db.ts';
 import { HttpError, isUniqueViolation, parse } from '../http.ts';
 import { emitirCambio } from '../ws.ts';
@@ -96,4 +97,15 @@ authRouter.patch('/me', requireAuth, async (req, res) => {
     [req.user.id, body.name ?? null],
   );
   res.json(rows[0]);
+});
+
+/** Baja voluntaria desde el perfil. Pide la contraseña: un token robado no basta para borrar la cuenta. */
+authRouter.delete('/me', requireAuth, async (req, res) => {
+  const { password } = parse(z.object({ password: z.string().min(1, 'Escribe tu contraseña.') }), req.body);
+  const { rows } = await pool.query('SELECT contrasena, rol FROM usuarios WHERE id = $1', [req.user.id]);
+  if (!rows[0] || !(await bcrypt.compare(password, rows[0].contrasena))) {
+    throw new HttpError(400, 'Revisa los campos marcados.', { password: 'La contraseña no es correcta.' });
+  }
+  await eliminarCuenta(req.user.id, rows[0].rol);
+  res.status(204).end();
 });

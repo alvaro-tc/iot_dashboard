@@ -196,7 +196,11 @@ const accionSchema = z.object({
    * cambia mucho: sin él, en una sala rectangular y lisa hay varias poses que explican las
    * paredes igual de bien y el mapa puede salir desplazado o girado.
    */
-  inicio: z.object({ x: z.number().min(0).max(2000), y: z.number().min(0).max(2000) }).nullish(),
+  // `th`: hacia dónde mira el robot (grados, 0 = derecha del plano, horario). Opcional: sin
+  // él se busca la orientación a ciegas, que en una sala simétrica puede salir girada.
+  inicio: z
+    .object({ x: z.number().min(0).max(2000), y: z.number().min(0).max(2000), th: z.number().min(-720).max(720).optional() })
+    .nullish(),
 });
 
 lidarRouter.post('/dispositivos/:id/accion', async (req, res) => {

@@ -12,6 +12,10 @@ class ClienteMQTT:
         self.cliente = None
         self.conectado = False
         self.ultimo_intento_ms = 0
+        # Quien atiende lo que llega: al_config(dict) para la configuracion retenida y
+        # al_mensaje(topico, bytes) para el resto de suscripciones (los comandos del beta).
+        self.al_config = None
+        self.al_mensaje = None
 
     def conectar(self):
         # Import aqui dentro: umqtt.simple NO viene en el firmware MicroPython base
@@ -46,6 +50,11 @@ class ClienteMQTT:
         self.cliente = cliente
         self.conectado = True
 
+        # La configuracion es retenida: al suscribirse llega la vigente aunque el backend la
+        # publicara hace dias. El callback de umqtt.simple es uno por cliente, de ahi _recibir.
+        cliente.set_callback(self._recibir)
+        cliente.subscribe(cfg.TOPIC_CONFIG, qos=1)
+
         # Estado retenido: el formato es el que valida el backend ({en_linea, firmware}).
         self.cliente.publish(
             cfg.TOPIC_ESTADO,
@@ -56,6 +65,28 @@ class ClienteMQTT:
             retain=True,
             qos=1
         )
+
+    def _recibir(self, topico, mensaje):
+        if topico == cfg.TOPIC_CONFIG:
+            try:
+                datos = json.loads(mensaje.decode())
+            except (ValueError, UnicodeError):
+                print("[mqtt] configuracion ilegible")
+                return
+            if self.al_config is not None:
+                self.al_config(datos)
+        elif self.al_mensaje is not None:
+            self.al_mensaje(topico, mensaje)
+
+    def revisar(self):
+        # No bloqueante: entrega lo que haya llegado a los callbacks.
+        if not self.conectado or self.cliente is None:
+            return
+        try:
+            self.cliente.check_msg()
+        except Exception as error:
+            print("MQTT caido:", error)
+            self.desconectar()
 
     def publicar_telemetria(self, datos):
         if not self.conectado or self.cliente is None:

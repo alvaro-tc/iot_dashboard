@@ -15,6 +15,7 @@ import { Lidar } from './pages/Lidar.tsx';
 import { Login } from './pages/Login.tsx';
 import { Panel } from './pages/Panel.tsx';
 import { Perfil } from './pages/Perfil.tsx';
+import { Privacidad } from './pages/Privacidad.tsx';
 import { Registro } from './pages/Registro.tsx';
 import { Robots } from './pages/Robots.tsx';
 import { Sesiones } from './pages/Sesiones.tsx';
@@ -92,6 +93,7 @@ export function App() {
                   <Routes>
                     <Route path="/login" element={<SoloInvitados><Login /></SoloInvitados>} />
                     <Route path="/registro" element={<SoloInvitados><Registro /></SoloInvitados>} />
+                    <Route path="/privacidad" element={<Privacidad />} />
 
                     <Route element={<ExigirSesion><AppLayout /></ExigirSesion>}>
                       <Route index element={<Inicio />} />

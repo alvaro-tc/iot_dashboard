@@ -1,25 +1,35 @@
 // Configuración de cada robot: lectura con caché y publicación retenida en MQTT.
 //
-// Son solo dos ajustes: la velocidad de crucero (PWM 0..255, misma escala que el firmware) y
-// el ángulo de montaje de cada HC-SR04. La caché existe porque la configuración casi nunca
+// Son tres ajustes: la velocidad de crucero (PWM 0..255, misma escala que el firmware), el
+// ángulo de montaje de cada HC-SR04 y dónde van los dos TCRT5000 anticaídas. La caché existe porque la configuración casi nunca
 // cambia y se consulta en cada alta de robot y en cada navegador que se une a una sala.
-import { CONFIG_POR_DEFECTO, PWM_MAX, topico, type Configuracion } from '@iot/shared';
+import { CONFIG_POR_DEFECTO, PWM_MAX, SUELO_MAX_CM, topico, type Configuracion } from '@iot/shared';
 import { z } from 'zod';
 import { pool } from './db.ts';
 import { publicar } from './mqtt/bridge.ts';
 
 const angulo = z.number().min(-90).max(90);
+const cm = z.number().min(-SUELO_MAX_CM).max(SUELO_MAX_CM);
+const posicion = z.object({ x: cm, y: cm });
 
 export const configSchema = z.object({
   velocidadBase: z.number().int().min(0).max(PWM_MAX).optional(),
   angulosSensores: z.object({ izquierdo: angulo, central: angulo, derecho: angulo }).optional(),
+  // x == 0 no se acepta: en el eje, el sensor no dice si el hueco está delante o detrás.
+  sensoresSuelo: z
+    .object({ izquierdo: posicion, derecho: posicion })
+    .refine((s) => s.izquierdo.x !== 0 && s.derecho.x !== 0, {
+      message: 'Un sensor de suelo no puede ir justo sobre el eje (x = 0): no se sabría hacia dónde escapar.',
+    })
+    .optional(),
 });
 export type CambioConfig = z.infer<typeof configSchema>;
 
 const cache = new Map<string, Configuracion>();
 
 const COLUMNAS = `velocidad_base   AS "velocidadBase",
-  angulos_sensores AS "angulosSensores"`;
+  angulos_sensores AS "angulosSensores",
+  sensores_suelo   AS "sensoresSuelo"`;
 
 export async function configuracionDe(dispositivoId: string): Promise<Configuracion> {
   const enCache = cache.get(dispositivoId);
@@ -65,6 +75,7 @@ export async function actualizarConfiguracion(dispositivoId: string, cambio: Cam
     `UPDATE configuracion_dispositivo SET
        velocidad_base = coalesce($2, velocidad_base),
        angulos_sensores = coalesce($3::jsonb, angulos_sensores),
+       sensores_suelo = coalesce($4::jsonb, sensores_suelo),
        actualizado_en = now()
      WHERE dispositivo_id = $1
      RETURNING ${COLUMNAS}`,
@@ -72,6 +83,7 @@ export async function actualizarConfiguracion(dispositivoId: string, cambio: Cam
       dispositivoId,
       cambio.velocidadBase ?? null,
       cambio.angulosSensores ? JSON.stringify(cambio.angulosSensores) : null,
+      cambio.sensoresSuelo ? JSON.stringify(cambio.sensoresSuelo) : null,
     ],
   );
 

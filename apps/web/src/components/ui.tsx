@@ -236,7 +236,9 @@ export function Modal({
         onCerrar();
       }}
       onClick={(e) => e.target === ref.current && onCerrar()}
-      className={`tarjeta m-auto max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] overflow-y-auto ${ancho} backdrop:bg-black/40`}
+      // text-tinta: el estilo del navegador pone `dialog { color: CanvasText }`, que no hereda
+      // del body; sin esto, en tema oscuro los títulos de todos los modales salían en negro.
+      className={`tarjeta m-auto text-tinta max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] overflow-y-auto ${ancho} backdrop:bg-black/40`}
     >
       {children}
     </dialog>

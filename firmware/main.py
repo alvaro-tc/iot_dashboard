@@ -9,6 +9,7 @@ from sensores import LecturaSensores
 from radio_espnow import ReceptorESPNow
 from conexion_wifi import conectar_wifi
 from comunicacion_mqtt import ClienteMQTT
+from suelo import SensoresSuelo
 
 
 def main():
@@ -16,8 +17,10 @@ def main():
     motores = ControlMotores()
     motores.detener()
 
-    # 2. Inicializar sensores.
+    # 2. Inicializar sensores. Los de suelo se enganchan a los motores: desde aqui, ninguna
+    #    orden del mando puede llevar el robot por un escalon (ver suelo.py).
     sensores = LecturaSensores()
+    motores.suelo = SensoresSuelo()
 
     # 3. Conectar Wi-Fi para MQTT.
     # Si falla, ESP-NOW seguirá funcionando.
@@ -29,8 +32,9 @@ def main():
     # 4. Activar receptor ESP-NOW.
     radio = ReceptorESPNow(motores)
 
-    # 5. Preparar MQTT.
+    # 5. Preparar MQTT. La configuracion retenida trae donde van los sensores de suelo.
     mqtt = ClienteMQTT()
+    mqtt.al_config = lambda datos: motores.suelo.aplicar_config(datos.get("sensoresSuelo"))
 
     try:
         mqtt.conectar()
@@ -46,9 +50,11 @@ def main():
     porcentaje_bateria = 0
 
     while True:
-        # PRIORIDAD 1: órdenes inalámbricas y seguridad.
+        # PRIORIDAD 1: órdenes inalámbricas y seguridad. El suelo, después de la orden: así
+        # una orden de avanzar recién llegada ya sale filtrada en esta misma vuelta.
         radio.revisar_mensajes()
         radio.revisar_seguridad()
+        motores.vigilar_suelo()
 
         ahora = time.ticks_ms()
 
@@ -83,6 +89,7 @@ def main():
 
             mqtt.publicar_telemetria(datos)
 
+        mqtt.revisar()
         mqtt.intentar_reconectar()
         time.sleep_ms(1)
 

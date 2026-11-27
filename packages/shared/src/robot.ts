@@ -30,15 +30,32 @@ export interface AngulosSensores {
   derecho: number;
 }
 
+/** Los dos TCRT5000 anticaídas, mirando al suelo. */
+export const SENSORES_SUELO = ['izquierdo', 'derecho'] as const;
+export type SensorSuelo = (typeof SENSORES_SUELO)[number];
+
+/**
+ * Dónde va cada TCRT5000, en cm desde el centro del eje de las ruedas: `x` hacia el frente,
+ * `y` hacia la derecha (el mismo marco que `GeometriaRobot`). El firmware lo usa para saber
+ * qué movimiento lleva al hueco (x > 0: avanzar, x < 0: retroceder) y hacia qué lado escapar
+ * (el signo de y). Va en la configuración retenida para que valga para cualquier chasis.
+ */
+export type PosicionesSuelo = Record<SensorSuelo, { x: number; y: number }>;
+
+/** Límite de las coordenadas: un robot aspirador no pasa de ~50 cm de radio. */
+export const SUELO_MAX_CM = 40;
+
 export interface Configuracion {
   /** PWM de crucero de los motores, de 0 a 255. */
   velocidadBase: number;
   angulosSensores: AngulosSensores;
+  sensoresSuelo: PosicionesSuelo;
 }
 
 export const CONFIG_POR_DEFECTO: Configuracion = {
   velocidadBase: 180,
   angulosSensores: { izquierdo: -45, central: 0, derecho: 45 },
+  sensoresSuelo: { izquierdo: { x: 14, y: -9 }, derecho: { x: 14, y: 9 } },
 };
 
 /**

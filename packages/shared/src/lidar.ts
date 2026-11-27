@@ -366,7 +366,7 @@ export interface LoteBarrido {
   /** Índice del primer lote de este barrido: 0 abre barrido nuevo. */
   lote: number;
   /** La acción que estaba ejecutando el robot: el mismo vocabulario que el tópico `comando`. */
-  modo: 'barrer' | 'limpiar' | 'girar' | 'avanzar' | 'calibrar_giro' | 'calibrar_avance';
+  modo: 'barrer' | 'limpiar' | 'girar' | 'avanzar' | 'calibrar_giro' | 'calibrar_avance' | FasePared;
   muestras: MuestraBarrido[];
   /** true en el último lote del barrido. */
   fin?: boolean;
@@ -807,9 +807,15 @@ export function encajarGlobal(
      */
     cerca?: Punto | null;
     radioCm?: number;
+    /**
+     * Hacia dónde dice el cliente que mira el robot. Con esto las candidatas se quedan a
+     * ±MARGEN_ORIENTACION_DEG de ahí y desaparece la ambigüedad de 180° de la sala rectangular.
+     */
+    th?: number | null;
   } = {},
 ): { pose: Pose; error: number; usados: number; puntuacion: number } {
   const paso = opciones.pasoCm ?? 40;
+  const thPista = opciones.th ?? null;
   // 12 orientaciones = 30° entre candidatas. Con 45° el refinado tiene que recuperar demasiado
   // ángulo y a veces no llega.
   const orientaciones = opciones.orientaciones ?? 12;
@@ -847,7 +853,12 @@ export function encajarGlobal(
       // Un candidato fuera de la habitación no es un candidato.
       if (!dentroDelPoligono(x, y, vertices)) continue;
       for (let i = 0; i < orientaciones; i++) {
-        const candidata: Pose = { x, y, th: (360 / orientaciones) * i };
+        // Con pista, las mismas N candidatas repartidas en ±MARGEN alrededor de ella.
+        const th =
+          thPista === null
+            ? (360 / orientaciones) * i
+            : thPista - MARGEN_ORIENTACION_DEG + (2 * MARGEN_ORIENTACION_DEG * i) / Math.max(1, orientaciones - 1);
+        const candidata: Pose = { x, y, th };
         // El mismo coste que usa el ICP para elegir candidato, y por la misma razón: cuenta
         // CUÁNTOS puntos caen sobre una pared, y los que no caen cuestan lo mismo fallen por
         // poco o por mucho. Con el coste lineal recortado que había antes ganaban las poses
@@ -888,6 +899,9 @@ export function encajarGlobal(
   }
   return mejor;
 }
+
+/** Cuánto puede equivocarse el cliente al girar el robot en el plano. Ver `encajarGlobal`. */
+const MARGEN_ORIENTACION_DEG = 45;
 
 /** Rehace los puntos de un barrido rígido tras cambiar la pose: rota y traslada respecto a la semilla. */
 function recolocar(puntos: PuntoMedido[], semilla: Pose, pose: Pose): PuntoMedido[] {
@@ -1507,6 +1521,132 @@ export function velocidadDeAvance(
   if (pendiente >= 0 || r2 < 0.8) return null;
 
   return { cmPorSegundo: Math.round(-pendiente * 10) / 10, r2: Math.round(r2 * 1000) / 1000, muestras: n };
+}
+
+/** Fases de la calibración contra la pared, tal como las nombra firmware_beta/calibracion_pared.py. */
+export type FasePared = 'pared_centrar' | 'pared_medir' | 'pared_giro' | 'pared_avance' | 'pared_retroceso';
+
+export interface ResultadoPared {
+  /** Del centro del robot a la pared, quieto y de frente. */
+  distanciaParedCm: number | null;
+  gradosPorSegundo: number | null;
+  /** Ángulo MEDIDO de cada sensor respecto al central (el central es el frente, 0° por definición). */
+  angulos: Partial<Record<Sensor, number>>;
+  cmPorSegundo: number | null;
+  cmPorSegundoAtras: number | null;
+}
+
+/**
+ * La calibración "todo en uno" contra una pared plana: de una vuelta entera y un avance salen
+ * los grados/s, el ángulo real de montaje de cada sensor, la distancia y los cm/s.
+ *
+ * GIRO: el firmware empieza de frente (izquierdo == derecho) y para al volver a cruzar ese mismo
+ * criterio, así que la vuelta es justo el tiempo entre los dos cruces: el del principio es t=0 y
+ * el último se interpola en la serie. Usar el mismo criterio en los dos extremos hace que el
+ * tiempo NO dependa de que los sensores estén montados simétricos.
+ *
+ * ÁNGULOS: cada sensor ve la distancia mínima a la pared cuando su haz queda perpendicular a
+ * ella, esté donde esté montado. Con los grados/s, el instante de ese mínimo es un ángulo, y la
+ * diferencia con el del central es el ángulo del sensor. El mínimo se saca ajustando una
+ * parábola a la "cuba" de la curva (D/cos φ): es simétrica, así que el vértice no se sesga ni
+ * con el haz ancho del HC-SR04 (que aplana el fondo) ni con muestras cada 5°.
+ */
+export function calibracionContraPared(
+  fases: Partial<Record<FasePared, MuestraBarrido[]>>,
+  geo: GeometriaRobot,
+): ResultadoPared {
+  const res: ResultadoPared = {
+    distanciaParedCm: null,
+    gradosPorSegundo: null,
+    angulos: {},
+    cmPorSegundo: null,
+    cmPorSegundoAtras: null,
+  };
+
+  const medir = fases.pared_medir ?? [];
+  const centrales = medir.map((m) => m.central).filter((v): v is number => v !== null);
+  if (centrales.length) res.distanciaParedCm = Math.round((mediana(centrales) + geo.sensores.central.x) * 10) / 10;
+
+  const giro = fases.pared_giro ?? [];
+  // Último cruce de izquierdo-derecho de + a <= 0: la vuelta completa (los de 90° y 180°, si
+  // los hay, son anteriores). Se interpola entre las dos muestras para no perder medio paso.
+  let vuelta: number | null = null;
+  let previa: { dt: number; dif: number } | null = null;
+  for (const m of giro) {
+    if (m.izquierdo === null || m.derecho === null) continue;
+    const dif = m.izquierdo - m.derecho;
+    if (previa && previa.dif > 0 && dif <= 0 && m.dt >= 1500) {
+      vuelta = previa.dt + ((m.dt - previa.dt) * previa.dif) / (previa.dif - dif);
+    }
+    previa = { dt: m.dt, dif };
+  }
+  if (vuelta && vuelta > 0) {
+    const omega = 360000 / vuelta;
+    // Fuera de esto es basura (la rueda patinó, o el cruce fue de otra pared).
+    if (omega > 5 && omega < 720) {
+      res.gradosPorSegundo = Math.round(omega * 10) / 10;
+
+      // φ de cada muestra, en (-180, 180]: la pared queda en torno a 0, con las muestras del
+      // principio a un lado y las del final de la vuelta al otro. Juntas forman la cuba entera.
+      const centro = (sensor: Sensor): number | null => {
+        const esperado = -geo.sensores[sensor].anguloDeg;
+        const cerca = giro
+          .map((m) => ({ phi: difAngular((omega * m.dt) / 1000, 0), d: m[sensor] }))
+          .filter((p): p is { phi: number; d: number } => p.d !== null && Math.abs(difAngular(p.phi, esperado)) <= 40);
+        if (cerca.length < 5) return null;
+        // Ventana de ±25° alrededor de la muestra más cercana, y parábola por mínimos cuadrados.
+        const minimo = cerca.reduce((a, b) => (b.d < a.d ? b : a));
+        const ventana = cerca
+          .map((p) => ({ u: difAngular(p.phi, minimo.phi), d: p.d }))
+          .filter((p) => Math.abs(p.u) <= 25);
+        const v = verticeParabola(ventana);
+        return v === null || Math.abs(v) > 25 ? null : difAngular(minimo.phi + v, 0);
+      };
+      const phiCentral = centro('central');
+      if (phiCentral !== null) {
+        for (const sensor of SENSORES) {
+          if (sensor === 'central') continue;
+          const phi = centro(sensor);
+          if (phi === null) continue;
+          // Perpendicular cuando th + a = pared, o sea a = φ_central − φ_sensor.
+          const a = difAngular(phiCentral, phi);
+          if (Math.abs(a) >= 10 && Math.abs(a) <= 80) res.angulos[sensor] = Math.round(a * 10) / 10;
+        }
+      }
+    }
+  }
+
+  res.cmPorSegundo = velocidadDeAvance(fases.pared_avance ?? [])?.cmPorSegundo ?? null;
+  // Marcha atrás la distancia SUBE: con el tiempo invertido es la misma recta que avanzando.
+  res.cmPorSegundoAtras =
+    velocidadDeAvance((fases.pared_retroceso ?? []).map((m) => ({ ...m, dt: -m.dt })))?.cmPorSegundo ?? null;
+  return res;
+}
+
+/** Vértice (abscisa) de la parábola d = a + b·u + c·u² por mínimos cuadrados, o null si no es una cuba. */
+function verticeParabola(puntos: { u: number; d: number }[]): number | null {
+  if (puntos.length < 4) return null;
+  let s0 = 0, s1 = 0, s2 = 0, s3 = 0, s4 = 0, t0 = 0, t1 = 0, t2 = 0;
+  for (const { u, d } of puntos) {
+    const u2 = u * u;
+    s0++; s1 += u; s2 += u2; s3 += u2 * u; s4 += u2 * u2;
+    t0 += d; t1 += u * d; t2 += u2 * d;
+  }
+  const det3 = (m: number[][]) =>
+    m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) -
+    m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0]) +
+    m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
+  const m = [
+    [s0, s1, s2],
+    [s1, s2, s3],
+    [s2, s3, s4],
+  ];
+  const d0 = det3(m);
+  if (Math.abs(d0) < 1e-9) return null;
+  const col = (j: number) => m.map((fila, i) => fila.map((x, k) => (k === j ? [t0, t1, t2][i] : x)));
+  const b = det3(col(1)) / d0;
+  const c = det3(col(2)) / d0;
+  return c > 1e-6 ? -b / (2 * c) : null;
 }
 
 /** Serie del sensor central a paso fijo, rellenando los huecos sin eco con el último valor. */

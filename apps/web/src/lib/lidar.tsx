@@ -139,7 +139,7 @@ export function useLidar() {
       accion: AccionLidar;
       salaId?: number;
       /** Dónde está el robot, marcado en el plano. Ver el aviso que devuelve el backend si falta. */
-      inicio?: { x: number; y: number } | null;
+      inicio?: { x: number; y: number; th?: number } | null;
     }) => api(`/api/lidar/dispositivos/${robotId}/accion`, { method: 'POST', body: { accion, salaId, inicio } }),
   });
 

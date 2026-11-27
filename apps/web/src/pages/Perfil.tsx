@@ -1,14 +1,16 @@
-// /perfil — nombre, contraseña y preferencia de tema.
+// /perfil — nombre, contraseña, preferencia de tema y baja de la cuenta.
 import { useState } from 'react';
 import { ApiError, api, errorMessage } from '../lib/api.ts';
 import { useAuth } from '../lib/auth.tsx';
+import { useConfirmar } from '../lib/confirmar.tsx';
 import { useTema } from '../lib/tema.tsx';
 import { useToast } from '../lib/toast.tsx';
 import type { User } from '../lib/types.ts';
 import { Interruptor, Tarjeta } from '../components/ui.tsx';
 
 export function Perfil() {
-  const { user, setUser } = useAuth();
+  const { user, setUser, logout } = useAuth();
+  const confirmar = useConfirmar();
   const { tema, alternar } = useTema();
   const toast = useToast();
 
@@ -17,6 +19,31 @@ export function Perfil() {
   const [nueva, setNueva] = useState('');
   const [errores, setErrores] = useState<Record<string, string>>({});
   const [enviando, setEnviando] = useState(false);
+  const [claveBaja, setClaveBaja] = useState('');
+  const [errorBaja, setErrorBaja] = useState('');
+  const [borrando, setBorrando] = useState(false);
+
+  const eliminarCuenta = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorBaja('');
+    if (!claveBaja) return setErrorBaja('Escribe tu contraseña.');
+    const ok = await confirmar({
+      titulo: '¿Eliminar tu cuenta?',
+      mensaje: 'Se borrarán tus robots, sesiones, lecturas, habitaciones y mapas. No se puede deshacer.',
+      confirmar: 'Eliminar cuenta',
+      destructivo: true,
+    });
+    if (!ok) return;
+    setBorrando(true);
+    try {
+      await api('/api/me', { method: 'DELETE', body: { password: claveBaja } });
+      toast('Tu cuenta se ha eliminado.');
+      logout();
+    } catch (err) {
+      setErrorBaja(err instanceof ApiError && err.fields.password ? err.fields.password : errorMessage(err));
+      setBorrando(false);
+    }
+  };
 
   const guardar = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -115,6 +142,27 @@ export function Perfil() {
             <dd className="font-medium">{new Date(user!.createdAt).toLocaleDateString('es')}</dd>
           </div>
         </dl>
+      </Tarjeta>
+
+      <Tarjeta titulo="Eliminar cuenta" subtitulo="Borra tu cuenta y todos sus datos, sin vuelta atrás">
+        <form onSubmit={eliminarCuenta} noValidate>
+          <label className="etiqueta" htmlFor="perfil-baja">
+            Contraseña
+          </label>
+          <input
+            id="perfil-baja"
+            type="password"
+            autoComplete="current-password"
+            className="campo"
+            value={claveBaja}
+            onChange={(e) => setClaveBaja(e.target.value)}
+            aria-invalid={!!errorBaja}
+          />
+          {errorBaja && <p className="error-campo">{errorBaja}</p>}
+          <button type="submit" className="btn btn-peligro mt-6 w-full" disabled={borrando}>
+            {borrando ? 'Eliminando…' : 'Eliminar mi cuenta'}
+          </button>
+        </form>
       </Tarjeta>
     </div>
   );

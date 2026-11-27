@@ -112,13 +112,15 @@ interface Sesion {
   /** Último encaje: lo muestra el panel para que se vea si el mapa es de fiar. */
   residuoCm: number | null;
   aviso: string | null;
-  /** Dónde dijo el cliente que estaba el robot al empezar. Semilla del primer encaje. */
-  inicio: { x: number; y: number } | null;
+  /** Dónde dijo el cliente que estaba el robot al empezar (y hacia dónde mira, si lo dijo). */
+  inicio: Inicio | null;
   /** Barridos seguidos que no han encajado: a los dos, se deja de insistir. */
   fallosSeguidos: number;
   /** Celda ocupada más cercana, rehecha en cada barrido: el encaje va contra el MAPA. */
   campo: ReturnType<typeof campoDeCercania> | null;
 }
+
+type Inicio = { x: number; y: number; th?: number };
 
 const sesiones = new Map<string, Sesion>();
 
@@ -316,7 +318,7 @@ export async function calibrarAvance(dispositivoId: string): Promise<void> {
 export async function reconocer(
   dispositivoId: string,
   salaId: number,
-  inicio?: { x: number; y: number } | null,
+  inicio?: Inicio | null,
 ): Promise<void> {
   const s = await preparar(dispositivoId, 'reconociendo', salaId);
   if (!s.sala) throw new Error('La habitación no existe.');
@@ -332,7 +334,7 @@ export async function reconocer(
   // encaje sale exacto; sin marcarlo se supone el centro y se avisa.
   const c = caja(s.sala.vertices);
   s.inicio = inicio ?? null;
-  s.pose = { x: inicio?.x ?? c.ancho / 2, y: inicio?.y ?? c.alto / 2, th: 0 };
+  s.pose = { x: inicio?.x ?? c.ancho / 2, y: inicio?.y ?? c.alto / 2, th: inicio?.th ?? 0 };
   if (!inicio) {
     s.aviso =
       'No has marcado dónde está el robot: se supone que está en el centro. Si el mapa sale girado o desplazado, márcalo en el plano y vuelve a reconocer.';
@@ -352,7 +354,7 @@ export async function reconocer(
 export async function limpiar(
   dispositivoId: string,
   salaId: number,
-  inicio?: { x: number; y: number } | null,
+  inicio?: Inicio | null,
 ): Promise<void> {
   const s = await preparar(dispositivoId, 'limpiando', salaId);
   if (!s.sala) throw new Error('La habitación no existe.');
@@ -368,7 +370,7 @@ export async function limpiar(
   s.cobertura = guardado.cobertura;
   const c = caja(s.sala.vertices);
   s.inicio = inicio ?? null;
-  s.pose = { x: inicio?.x ?? c.ancho / 2, y: inicio?.y ?? c.alto / 2, th: 0 };
+  s.pose = { x: inicio?.x ?? c.ancho / 2, y: inicio?.y ?? c.alto / 2, th: inicio?.th ?? 0 };
   emitir(s, true);
 
   // Un barrido primero: sin saber dónde está, la vigilancia de las puertas no vale nada.
@@ -437,6 +439,7 @@ async function cerrarBarrido(s: Sesion, muestras: MuestraBarrido[]): Promise<voi
     ? encajarGlobal(puntos, paredes, s.sala.vertices, s.pose, {
         cerca: s.inicio,
         radioCm: s.inicio ? RADIO_INICIO_CM : undefined,
+        th: s.inicio?.th,
       })
     : encajarBarrido(puntos, paredes, s.pose, {
         vertices: s.sala.vertices,

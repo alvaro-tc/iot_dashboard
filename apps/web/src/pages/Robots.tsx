@@ -1,6 +1,6 @@
-// /robots — gestión de la flota: editar, consultar o regenerar credenciales MQTT y dar de baja.
+// /robots — gestión de la flota: editar, sensores anticaídas, credenciales MQTT y dar de baja.
 import { useState } from 'react';
-import { KeyRound, Pencil, Plus, Trash2 } from 'lucide-react';
+import { KeyRound, Pencil, Plus, ShieldCheck, Trash2 } from 'lucide-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, errorMessage } from '../lib/api.ts';
 import { useAuth } from '../lib/auth.tsx';
@@ -11,6 +11,7 @@ import { useSocket } from '../lib/socket.tsx';
 import { useToast } from '../lib/toast.tsx';
 import type { Credenciales, Dispositivo } from '../lib/types.ts';
 import { Credenciales as CredencialesCopiables, DialogoNuevoRobot } from '../components/DialogoNuevoRobot.tsx';
+import { DialogoSensoresSuelo } from '../components/DialogoSensoresSuelo.tsx';
 import { Badge, Esqueleto, Modal, Tarjeta, Vacio } from '../components/ui.tsx';
 
 /**
@@ -195,6 +196,7 @@ export function Robots() {
   const [nuevo, setNuevo] = useState(false);
   const [editando, setEditando] = useState<Dispositivo | null>(null);
   const [viendoClave, setViendoClave] = useState<Dispositivo | null>(null);
+  const [sueloDe, setSueloDe] = useState<Dispositivo | null>(null);
 
   const borrar = useMutation({
     mutationFn: (id: string) => api(`/api/dispositivos/${id}`, { method: 'DELETE' }),
@@ -236,6 +238,12 @@ export function Robots() {
                       <Pencil className="size-3.5" />
                     </span>
                     Editar
+                  </button>
+                  <button type="button" className="chip" onClick={() => setSueloDe(r)}>
+                    <span className="chip-icono">
+                      <ShieldCheck className="size-3.5" />
+                    </span>
+                    Anticaídas
                   </button>
                   <button type="button" className="chip" onClick={() => setViendoClave(r)}>
                     <span className="chip-icono">
@@ -296,6 +304,8 @@ export function Robots() {
           ))}
         </div>
       )}
+
+      {sueloDe && <DialogoSensoresSuelo robot={sueloDe} onCerrar={() => setSueloDe(null)} />}
 
       {nuevo && (
         <DialogoNuevoRobot

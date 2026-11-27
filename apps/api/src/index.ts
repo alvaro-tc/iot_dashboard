@@ -57,6 +57,8 @@ await pool.query('ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS lidar_habilitado
 await pool.query(`ALTER TABLE configuracion_dispositivo
   ADD COLUMN IF NOT EXISTS geometria JSONB NOT NULL DEFAULT '{"radioChasisCm":17,"separacionRuedasCm":24,"sensores":{"izquierdo":{"x":12,"y":-12,"anguloDeg":-45},"central":{"x":17,"y":0,"anguloDeg":0},"derecho":{"x":12,"y":12,"anguloDeg":45}}}'`);
 await pool.query(`ALTER TABLE configuracion_dispositivo
+  ADD COLUMN IF NOT EXISTS sensores_suelo JSONB NOT NULL DEFAULT '{"izquierdo":{"x":14,"y":-9},"derecho":{"x":14,"y":9}}'`);
+await pool.query(`ALTER TABLE configuracion_dispositivo
   ADD COLUMN IF NOT EXISTS calibracion JSONB NOT NULL DEFAULT '{"pwmGiro":140,"gradosPorSegundo":90,"pwmAvance":180,"cmPorSegundo":18,"medidoEn":null}'`);
 await pool.query(`CREATE TABLE IF NOT EXISTS salas (
   id                BIGSERIAL PRIMARY KEY,

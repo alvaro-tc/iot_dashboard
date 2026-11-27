@@ -19,6 +19,8 @@ import {
   Pencil,
   Plus,
   RefreshCw,
+  RotateCcw,
+  RotateCw,
   Ruler,
   Scan,
   Sparkles,
@@ -66,8 +68,12 @@ export function Lidar() {
    * en una sala rectangular y lisa, hay varias poses que explican las paredes igual de bien y el
    * mapa entero puede salir girado o desplazado medio metro.
    */
-  const [inicio, setInicio] = useState<{ x: number; y: number } | null>(null);
+  // `th` es hacia dónde mira (grados, 0 = derecha del plano, horario): con él el primer barrido
+  // no puede salir girado 180° en una sala simétrica.
+  const [inicio, setInicio] = useState<{ x: number; y: number; th: number } | null>(null);
   const [marcando, setMarcando] = useState(false);
+  const girar = (grados: number) =>
+    setInicio((p) => (p ? { ...p, th: (((p.th + grados) % 360) + 360) % 360 } : p));
 
   const { sala, modo, ocupado, cargando, error } = lidar;
   const mapeado = !!sala?.mapa && sala.mapa.barridos > 0;
@@ -122,14 +128,16 @@ export function Lidar() {
         sala={sala}
         rejilla={lidar.rejilla}
         obstaculos={lidar.obstaculos}
-        // Mientras se marca el punto de partida, el robot se dibuja ahí: es la confirmación de
-        // que el toque ha ido donde se quería.
-        pose={marcando && inicio ? { ...inicio, th: lidar.pose?.th ?? 0 } : lidar.pose}
+        // Con el robot quieto y el punto marcado, se dibuja ahí y mirando a donde se le ha
+        // girado: es la confirmación de lo que se va a mandar.
+        pose={!ocupado && inicio ? inicio : lidar.pose}
         distancias={distancias}
         geometria={lidar.geometria}
         animacion={modo === 'reconociendo' ? 'barriendo' : modo === 'limpiando' ? 'limpiando' : 'ninguna'}
         etiquetas={etiquetas}
-        onPunto={marcando ? (p) => setInicio({ x: Math.round(p.x), y: Math.round(p.y) }) : undefined}
+        onPunto={
+          marcando ? (p) => setInicio((v) => ({ x: Math.round(p.x), y: Math.round(p.y), th: v?.th ?? 0 })) : undefined
+        }
       />
     ) : null;
 
@@ -260,10 +268,49 @@ export function Lidar() {
                 margen basta, y es lo que evita que el mapa salga girado.
               </p>
             )}
-            {inicio && !marcando && (
-              <button type="button" className="btn btn-sm btn-fantasma -mt-1 self-start" onClick={() => setInicio(null)}>
-                Olvidar el punto
-              </button>
+            {inicio && (
+              <div className="-mt-1 flex flex-col gap-2 rounded-2xl bg-tarjeta-tenue p-3">
+                <span className="text-[12px] text-tinta-suave">
+                  Gira el robot del plano hasta que el morro (el triángulo) mire hacia donde mira el de verdad.
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    aria-label="Girar 15° a la izquierda"
+                    disabled={ocupado}
+                    onClick={() => girar(-15)}
+                  >
+                    <RotateCcw className="size-4" />
+                  </button>
+                  <input
+                    type="range"
+                    min={0}
+                    max={359}
+                    step={5}
+                    value={inicio.th}
+                    disabled={ocupado}
+                    aria-label="Orientación del robot"
+                    className="min-w-0 flex-1 accent-acento"
+                    onChange={(e) => setInicio({ ...inicio, th: Number(e.target.value) })}
+                  />
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    aria-label="Girar 15° a la derecha"
+                    disabled={ocupado}
+                    onClick={() => girar(15)}
+                  >
+                    <RotateCw className="size-4" />
+                  </button>
+                  <span className="w-10 text-right text-[12px] tabular-nums">{inicio.th}°</span>
+                </div>
+                {!marcando && (
+                  <button type="button" className="btn btn-sm btn-fantasma self-start" onClick={() => setInicio(null)}>
+                    Olvidar el punto
+                  </button>
+                )}
+              </div>
             )}
 
             <button

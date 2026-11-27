@@ -63,6 +63,30 @@ SENSORES = (
     ("derecho", 22, 23),
 )
 
+# ---------- TCRT5000 (anticaidas) ----------
+# Formato: (nombre, pin de la salida digital DO del modulo). 35 y 39 son solo-entrada, que es
+# justo lo que hace falta y no se los quitan a nada mas. El modulo ya trae su pull-up.
+SENSORES_SUELO = (
+    ("izquierdo", 35),
+    ("derecho", 39),
+)
+
+# Nivel de DO cuando NO hay suelo debajo. En los modulos tipicos (LM393) DO esta en 0 con
+# reflejo y en 1 sin el, y el LED del modulo se apaga sobre el hueco. Si el robot se frena en
+# suelo firme y avanza sobre el hueco, tu modulo es al reves: cambia esto a 0.
+SUELO_NIVEL_HUECO = 1
+
+# Lecturas seguidas sin reflejo para dar por bueno el hueco. Con el bucle a ~1-15 ms son unos
+# milimetros de recorrido; subirlo si una junta oscura frena el robot, nunca por encima de 5.
+SUELO_LECTURAS = 2
+
+# Donde va cada TCRT5000 (cm desde el centro del eje de ruedas; x al frente, y a la derecha).
+# Solo hasta que llega la configuracion del dashboard, que es donde se edita de verdad.
+POSICION_SUELO = {
+    "izquierdo": (14, -9),
+    "derecho": (14, 9),
+}
+
 # ---------- Batería ----------
 PIN_BATERIA_ADC = 34
 

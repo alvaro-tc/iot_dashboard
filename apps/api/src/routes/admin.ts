@@ -8,9 +8,10 @@ import { nanoid } from 'nanoid';
 import { z } from 'zod';
 import { requireAdmin, requireAuth } from '../auth.ts';
 import { COLUMNAS_DISPOSITIVO, flotaRobots, listaUsuarios, resumenFlota } from '../consultas.ts';
+import { CLAVES_USUARIOS, eliminarCuenta, exigirOtroAdmin } from '../cuentas.ts';
 import { pool } from '../db.ts';
 import { HttpError, isUniqueViolation, parse, positiveId } from '../http.ts';
-import { removeDevices, syncBroker } from '../mqtt/broker-credentials.ts';
+import { syncBroker } from '../mqtt/broker-credentials.ts';
 import { cerrarSesion } from '../sesiones.ts';
 import { disconnectUser, emitirCambio } from '../ws.ts';
 import { EMAIL_TAKEN, USER_COLUMNS, emailSchema, nameSchema, passwordSchema } from './auth.ts';
@@ -18,24 +19,12 @@ import { EMAIL_TAKEN, USER_COLUMNS, emailSchema, nameSchema, passwordSchema } fr
 export const adminRouter = Router();
 adminRouter.use(requireAuth, requireAdmin);
 
-/** Lo que deja obsoleto tocar una cuenta. */
-const CLAVES_USUARIOS = ['admin-users', 'admin-resumen', 'admin-robots', 'dispositivos'];
-
 const rolSchema = z.enum(['admin', 'cliente'], { message: 'Elige un rol: admin o cliente.' });
 
 async function getUser(id: number) {
   const { rows } = await pool.query(`SELECT ${USER_COLUMNS} FROM usuarios WHERE id = $1`, [id]);
   if (!rows[0]) throw new HttpError(404, 'El usuario no existe.');
   return rows[0];
-}
-
-/** Debe quedar al menos un admin activo aparte del usuario `exceptId`. */
-async function exigirOtroAdmin(exceptId: number) {
-  const { rows } = await pool.query(
-    `SELECT count(*)::int AS n FROM usuarios WHERE rol = 'admin' AND activo AND id <> $1`,
-    [exceptId],
-  );
-  if (rows[0].n === 0) throw new HttpError(409, 'Debe quedar al menos un administrador activo.');
 }
 
 const sincronizarBrokerSuave = () =>
@@ -152,18 +141,7 @@ adminRouter.delete('/users/:id', async (req, res) => {
   const id = positiveId(req.params.id);
   if (id === req.user.id) throw new HttpError(400, 'No puedes eliminar tu propia cuenta.');
   const objetivo = await getUser(id);
-  if (objetivo.role === 'admin') await exigirOtroAdmin(id);
-
-  const robots = await pool.query<{ id: string }>('SELECT id FROM dispositivos WHERE usuario_id = $1', [id]);
-  for (const r of robots.rows) await cerrarSesion(r.id).catch(() => {});
-  await pool.query('DELETE FROM usuarios WHERE id = $1', [id]); // cascada: dispositivos, sesiones y lecturas
-  disconnectUser(id);
-  if (robots.rowCount) {
-    await removeDevices(robots.rows.map((r) => r.id)).catch((e) =>
-      console.error('[admin] no se pudo quitar credenciales del broker:', e.message),
-    );
-  }
-  emitirCambio(CLAVES_USUARIOS, id);
+  await eliminarCuenta(id, objetivo.role);
   res.status(204).end();
 });
 

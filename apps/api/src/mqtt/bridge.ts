@@ -43,7 +43,19 @@ const muestraSchema = z
 const loteSchema = z.object({
   barrido: z.number().int().min(0),
   lote: z.number().int().min(0),
-  modo: z.enum(['barrer', 'limpiar', 'girar', 'avanzar', 'calibrar_giro', 'calibrar_avance']),
+  modo: z.enum([
+    'barrer',
+    'limpiar',
+    'girar',
+    'avanzar',
+    'calibrar_giro',
+    'calibrar_avance',
+    'pared_centrar',
+    'pared_medir',
+    'pared_giro',
+    'pared_avance',
+    'pared_retroceso',
+  ]),
   muestras: z.array(muestraSchema).max(200),
   fin: z.boolean().default(false),
 });

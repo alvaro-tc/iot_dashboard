@@ -17,7 +17,7 @@
 # solo sitio (packages/shared/src/lidar.ts), se pueden corregir sin reflashear el robot y se
 # prueban en el PC. El firmware solo obedece y mide.
 #
-# motores, sensores, wifi, mqtt y configuracion son copias de los de firmware/: si cambias
+# motores, sensores, suelo, wifi, mqtt y configuracion son copias de los de firmware/: si cambias
 # pines, divisor de bateria o credenciales en uno, cambialo tambien en el otro.
 
 import json
@@ -28,7 +28,9 @@ from motores import ControlMotores
 from sensores import LecturaSensores
 from conexion_wifi import conectar_wifi
 from comunicacion_mqtt import ClienteMQTT
+from suelo import SensoresSuelo
 from navegacion import Navegacion
+from calibracion_pared import CalibracionPared
 
 VERSION_FIRMWARE = cfg.VERSION_FIRMWARE + "-beta"
 
@@ -52,8 +54,11 @@ MANIOBRA_MAXIMA_MS = 40000
 # backend el que vigila que no se escape por una puerta (el robot no conoce el mapa).
 SIN_SERVIDOR_PARA_MS = 10000
 
-# Distancia a la que se aborta el avance de calibracion para no empotrarse en la pared.
-PARED_CALIBRACION_CM = 25
+# Distancia a la que se aborta un avance (calibracion o reconocimiento) para no empotrarse.
+# 30 y no 25: se piden dos lecturas seguidas (~80 ms cada una) y el robot no frena en seco.
+PARED_CALIBRACION_CM = 30
+# En el avance del reconocimiento, un sensor lateral tan pegado tambien para: va a rozar.
+PARED_LADO_CM = 12
 
 
 class ModoLidar:
@@ -61,9 +66,14 @@ class ModoLidar:
     def __init__(self):
         self.motores = ControlMotores()
         self.motores.detener()
+        # Anticaidas enganchado a los motores: filtra todas las maniobras (ver suelo.py).
+        self.suelo = SensoresSuelo()
+        self.motores.suelo = self.suelo
         self.sensores = LecturaSensores()
         self.navegacion = Navegacion()
         self.mqtt = ClienteMQTT()
+        self.mqtt.al_mensaje = self._al_recibir
+        self.mqtt.al_config = lambda datos: self.suelo.aplicar_config(datos.get("sensoresSuelo"))
 
         # Maniobra en curso: None = quieto, esperando ordenes.
         self.accion = None
@@ -73,6 +83,9 @@ class ModoLidar:
         self.lote = 0
         self.muestras = []
         self.ultima_muestra_ms = 0
+        self.cerca_pared = 0
+        self.modo_lote = None
+        self.calibracion = None
         self.ultimo_comando_ms = time.ticks_ms()
         self.voltaje = 0.0
         self.porcentaje = 0
@@ -80,9 +93,9 @@ class ModoLidar:
     # ---------------- MQTT ----------------
 
     def conectar_mqtt(self):
+        # conectar() ya deja el callback puesto y la configuracion suscrita; los comandos le
+        # llegan a _al_recibir por al_mensaje.
         self.mqtt.conectar()
-        # El callback de umqtt.simple es global al cliente, no por topico.
-        self.mqtt.cliente.set_callback(self._al_recibir)
         self.mqtt.cliente.subscribe(TOPIC_COMANDO, qos=1)
         self.publicar_estado()
 
@@ -145,6 +158,15 @@ class ModoLidar:
             self.motores.establecer_velocidades(pwm * sentido, -pwm * sentido)
             return
 
+        if accion == "calibrar_pared":
+            # Cada fase es un barrido propio (con su `modo`), para que el backend las separe.
+            self.calibracion = CalibracionPared(
+                max(0, min(cfg.PWM_MAXIMO, int(orden.get("pwm_giro", 100)))),
+                max(0, min(cfg.PWM_MAXIMO, int(orden.get("pwm_avance", 120)))),
+            )
+            self.empezar_maniobra("calibrar_pared", MANIOBRA_MAXIMA_MS, "pared_centrar")
+            return
+
         if accion == "limpiar":
             self.empezar_maniobra("limpiar", orden.get("ms", MANIOBRA_MAXIMA_MS))
             self.navegacion.reiniciar(self._pwm(orden, cfg.PWM_MAXIMO))
@@ -156,8 +178,9 @@ class ModoLidar:
         pwm = int(orden.get("pwm", 150))
         return max(0, min(maximo, pwm))
 
-    def empezar_maniobra(self, accion, ms):
+    def empezar_maniobra(self, accion, ms, modo_lote=None):
         self.accion = accion
+        self.modo_lote = modo_lote
         self.inicio_ms = time.ticks_ms()
         self.duracion_ms = max(200, min(MANIOBRA_MAXIMA_MS, int(ms)))
         # Barrido nuevo: el backend usa (barrido, lote) para ordenar y detectar lotes perdidos.
@@ -165,6 +188,7 @@ class ModoLidar:
         self.lote = 0
         self.muestras = []
         self.ultima_muestra_ms = self.inicio_ms
+        self.cerca_pared = 0
         print("[beta]", accion, self.duracion_ms, "ms, barrido", self.barrido)
         self.publicar_estado(0.0)
 
@@ -180,13 +204,18 @@ class ModoLidar:
     # ---------------- Muestreo ----------------
 
     def muestrear(self, ahora):
-        # Los tres sensores de una pasada. Cada HC-SR04 bloquea hasta 12 ms, asi que los tres
-        # se miden en ~6-36 ms y no comparten instante exacto: el `dt` que se manda es el del
-        # principio de la terna. A 60 grados/s el desfase del tercero son ~2 grados, muy por
-        # debajo del ancho del haz, asi que no merece complicar el formato.
-        dt = time.ticks_diff(ahora, self.inicio_ms)
-        for _ in range(len(cfg.SENSORES)):
+        # Los tres sensores de una pasada, con silencio entre ellos: disparados seguidos, cada
+        # uno oia el eco del anterior (ver PAUSA_ENTRE_SENSORES_MS). La terna tarda ~40-110 ms,
+        # asi que el `dt` que se manda es el de su MITAD: el desfase de cada sensor queda en
+        # la mitad que si se tomara el principio, y a <=60 grados/s cae dentro del haz.
+        for i in range(len(cfg.SENSORES)):
+            if i:
+                time.sleep_ms(cfg.PAUSA_ENTRE_SENSORES_MS)
+                # La terna bloquea hasta ~110 ms: el suelo no puede esperar tanto.
+                self.motores.vigilar_suelo()
             self.sensores.actualizar_un_sensor()
+        fin = time.ticks_ms()
+        dt = time.ticks_diff(ahora, self.inicio_ms) + time.ticks_diff(fin, ahora) // 2
         d = self.sensores.obtener_distancias()
         self.muestras.append([dt, d.get("izquierdo"), d.get("central"), d.get("derecho")])
         if len(self.muestras) >= MUESTRAS_POR_LOTE:
@@ -199,7 +228,7 @@ class ModoLidar:
         self.publicar(TOPIC_BARRIDO, {
             "barrido": self.barrido,
             "lote": self.lote,
-            "modo": self.accion or "barrido",
+            "modo": self.modo_lote or self.accion or "barrido",
             "muestras": self.muestras,
             "fin": fin,
         })
@@ -221,6 +250,14 @@ class ModoLidar:
             self.terminar_maniobra()
             return
 
+        # Una maniobra del dashboard (avanzar, calibrar...) que el anticaidas esta frenando no
+        # va a terminar bien: se cierra ya, y el backend ve el fin en vez de esperar al tope.
+        # La limpieza no: esa sabe escapar sola (Navegacion).
+        if self.accion != "limpiar" and self.motores.bloqueado:
+            print("[suelo] hueco: fin de", self.accion)
+            self.terminar_maniobra()
+            return
+
         if time.ticks_diff(ahora, self.ultima_muestra_ms) < INTERVALO_MUESTRA_MS:
             return
         self.ultima_muestra_ms = ahora
@@ -229,14 +266,38 @@ class ModoLidar:
         if self.accion == "limpiar":
             # La evasion la decide el robot: una orden que llegue tarde por la red no puede ser
             # lo que lo salve de chocar.
-            izq, der = self.navegacion.decidir(distancias, INTERVALO_MUESTRA_MS)
+            izq, der = self.navegacion.decidir(distancias, INTERVALO_MUESTRA_MS, self.suelo.huecos())
             self.motores.establecer_velocidades(izq, der)
 
-        elif self.accion == "calibrar_avance":
-            # Se aborta antes de la pared: la pendiente ya se ha medido en el tramo recorrido.
+        elif self.accion == "calibrar_pared":
+            izq, der, pulso, siguiente = self.calibracion.paso(distancias, transcurrido)
+            self.motores.establecer_velocidades(izq, der)
+            if pulso:
+                # Pulso corto de centrado: bloquea unas decenas de ms, y la siguiente lectura
+                # ya se toma con el robot quieto.
+                time.sleep_ms(pulso)
+                self.motores.detener()
+            if siguiente == "fin":
+                self.terminar_maniobra()
+            elif siguiente:
+                # Cierra la fase y abre otra; las ruedas siguen como las ha dejado `paso`.
+                self.enviar_lote(fin=True)
+                self.empezar_maniobra("calibrar_pared", MANIOBRA_MAXIMA_MS, "pared_" + siguiente)
+
+        elif self.accion in ("calibrar_avance", "avanzar"):
+            # Se aborta antes de la pared: en la calibracion la pendiente ya se ha medido en el
+            # tramo recorrido, y en el avance del reconocimiento el backend solo calcula por
+            # tiempo (sin encoders), asi que si la odometria va larga el robot se empotraba.
+            # Dos lecturas seguidas y no una: un eco suelto no puede cortar la calibracion.
             central = distancias.get("central")
             if central is not None and central <= PARED_CALIBRACION_CM:
-                print("[beta] pared a", central, "cm: fin del avance de calibracion")
+                self.cerca_pared += 1
+            else:
+                self.cerca_pared = 0
+            lados = [v for v in (distancias.get("izquierdo"), distancias.get("derecho")) if v is not None]
+            lado_pegado = self.accion == "avanzar" and lados and min(lados) <= PARED_LADO_CM
+            if self.cerca_pared >= 2 or lado_pegado:
+                print("[beta] pared a", central, "cm: fin de", self.accion)
                 self.terminar_maniobra()
 
 
@@ -262,27 +323,25 @@ def main():
     ultimo_estado = time.ticks_ms()
 
     while True:
-        # 1. Ordenes del dashboard.
-        if modo.mqtt.conectado and modo.mqtt.cliente is not None:
-            try:
-                modo.mqtt.cliente.check_msg()
-            except Exception as error:
-                print("[beta] MQTT caido:", error)
-                modo.mqtt.desconectar()
+        # 1. Ordenes del dashboard (y la configuracion retenida, si cambia).
+        modo.mqtt.revisar()
 
-        # 2. Seguridad: durante la limpieza, el backend es quien sabe donde esta la puerta.
+        # 2. Anticaidas, en cada vuelta: una orden de avanzar sigue hasta la siguiente.
+        modo.motores.vigilar_suelo()
+
+        # 3. Seguridad: durante la limpieza, el backend es quien sabe donde esta la puerta.
         #    Sin servidor, el robot se para en vez de seguir paseando a ciegas.
         if modo.accion == "limpiar":
             if time.ticks_diff(time.ticks_ms(), modo.ultimo_comando_ms) > SIN_SERVIDOR_PARA_MS:
                 print("[beta] sin servidor: parando la limpieza")
                 modo.terminar_maniobra()
 
-        # 3. Maniobra y muestreo.
+        # 4. Maniobra y muestreo.
         modo.paso()
 
         ahora = time.ticks_ms()
 
-        # 4. Bateria y telemetria de siempre: el resto del dashboard sigue funcionando igual.
+        # 5. Bateria y telemetria de siempre: el resto del dashboard sigue funcionando igual.
         if time.ticks_diff(ahora, ultima_telemetria) >= cfg.INTERVALO_MQTT_MS:
             ultima_telemetria = ahora
             modo.voltaje, modo.porcentaje = modo.sensores.leer_bateria()
@@ -294,7 +353,7 @@ def main():
                 "motores": modo.motores.obtener_estado(),
             })
 
-        # 5. Latido del estado de mapeo, para que el panel sepa que sigue vivo.
+        # 6. Latido del estado de mapeo, para que el panel sepa que sigue vivo.
         if time.ticks_diff(ahora, ultimo_estado) >= 2000:
             ultimo_estado = ahora
             progreso = None
@@ -309,7 +368,6 @@ def main():
             modo.mqtt.intentar_reconectar()
             if modo.mqtt.conectado:
                 try:
-                    modo.mqtt.cliente.set_callback(modo._al_recibir)
                     modo.mqtt.cliente.subscribe(TOPIC_COMANDO, qos=1)
                     modo.publicar_estado()
                 except Exception as error:
