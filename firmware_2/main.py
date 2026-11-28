@@ -13,6 +13,10 @@ from conexion_wifi import conectar_wifi
 from comunicacion_mqtt import ClienteMQTT
 
 mqtt = ClienteMQTT()
+# La config retenida llega durante conectar(), antes de que exista app.py para atenderla: se
+# guarda y app.py la aplica al arrancar.
+mqtt.pendientes = []
+mqtt.al_config = mqtt.pendientes.append
 try:
     conectar_wifi()
     # ESP-NOW (el mando) ANTES del TLS, como en el firmware clasico: reserva su RAM del sistema
@@ -21,6 +25,10 @@ try:
     espnow.ESPNow().active(True)
     gc.collect()
     mqtt.conectar()
+    # Tambien la suscripcion a los comandos, aqui: despues de cargar app.py tampoco queda RAM
+    # para esperar el SUBACK y se colgaba igual que el TLS.
+    import configuracion as cfg
+    mqtt.cliente.subscribe(("roomba/%s/comando" % cfg.ROBOT_ID).encode(), qos=1)
     print("[arranque] servidor conectado")
 except Exception as error:
     print("[arranque] sin servidor:", error)

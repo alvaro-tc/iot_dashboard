@@ -81,6 +81,7 @@ class Robot:
         self.inicio_ms = 0
         self.duracion_ms = 0
         self.ultima_muestra_ms = 0
+        self.ultimo_sensor_ms = 0
         self.sin_suelo_desde = None
         self.voltaje = 0.0
         self.porcentaje = 0
@@ -88,12 +89,11 @@ class Robot:
     # ---------------- MQTT ----------------
 
     def conectar_mqtt(self):
-        if self.mqtt.conectado:
-            # Conectado por main.py antes de cargar esto: la config retenida llego sin callback.
-            self.mqtt.cliente.subscribe(cfg.TOPIC_CONFIG, qos=1)
-        else:
-            self.mqtt.conectar()
-        self.mqtt.cliente.subscribe(TOPIC_COMANDO, qos=1)
+        # main.py ya conecto y se suscribio (config y comandos) antes de cargar esto: aqui no se
+        # hace nada que espere respuesta del broker, porque sin RAM para el TLS se colgaria.
+        for datos in getattr(self.mqtt, "pendientes", ()):
+            self.mqtt.al_config(datos)
+        self.mqtt.pendientes = []
         self.publicar_estado()
 
     def _al_recibir(self, topico, mensaje):
@@ -184,7 +184,11 @@ class Robot:
     def paso(self):
         ahora = time.ticks_ms()
         if not self.limpiando:
-            self.sensores.actualizar_un_sensor()  # quieto: un sensor por vuelta, para la telemetria
+            # Quieto: un sensor cada PAUSA_ENTRE_SENSORES_MS, para la telemetria. Sin esa pausa se
+            # disparaban sin descanso y el sensor ignoraba el disparo (lecturas vacias).
+            if time.ticks_diff(ahora, self.ultimo_sensor_ms) >= cfg.PAUSA_ENTRE_SENSORES_MS:
+                self.ultimo_sensor_ms = ahora
+                self.sensores.actualizar_un_sensor()
             return
         if time.ticks_diff(ahora, self.inicio_ms) >= self.duracion_ms:
             self.terminar("tiempo cumplido")

@@ -143,11 +143,14 @@ TIEMPO_PARADA_MS = 250
 INTERVALO_MQTT_MS = 500
 
 # Tiempo máximo esperando el ECHO de un HC-SR04.
-TIEMPO_MAXIMO_ECO_US = 12000
+# 18 ms (~3 m), como el sketch de referencia; con 12 ms se perdian ecos de paredes lejanas.
+TIEMPO_MAXIMO_ECO_US = 18000
 
 # Silencio entre el disparo de un HC-SR04 y el del siguiente (solo firmware_beta). Los haces a
 # -45/0/+45 se solapan: disparados seguidos, el segundo sensor oye el eco rebotado del primero
 # y da distancias falsas (paredes que no estan, o la pared que no se ve). El datasheet pide
 # ~60 ms por sensor; con 25 ms el eco ya ha muerto en una habitacion normal. Si siguen
 # saliendo lecturas locas, subirlo a 40-60 (y bajar el PWM de giro para no perder resolucion).
-PAUSA_ENTRE_SENSORES_MS = 25
+# 62 ms como el sketch de referencia: sin eco, el HC-SR04 deja ECHO alto ~38 ms y si se le
+# dispara antes ignora el disparo (la lectura salia vacia: null en el dashboard).
+PAUSA_ENTRE_SENSORES_MS = 62

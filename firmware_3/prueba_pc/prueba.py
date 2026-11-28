@@ -1,0 +1,224 @@
+# Prueba de punta a punta de firmware_3 en el PC, con reloj virtual y falsos de machine,
+# network y umqtt (esta carpeta). NO se sube al ESP32.
+#   python -I firmware_3/prueba_pc/prueba.py
+import json, os, sys, tempfile, time
+AQUI = os.path.dirname(os.path.abspath(__file__))
+F3 = os.path.dirname(AQUI)
+sys.path[:0] = [AQUI, F3]
+
+RELOJ = [0]
+FIN = [None]
+class Fin(Exception): pass
+def dormir(ms):
+    RELOJ[0] += ms
+    if FIN[0] is not None and RELOJ[0] > FIN[0]: raise Fin()
+time.ticks_ms = lambda: RELOJ[0]
+time.ticks_diff = lambda a, b: a - b
+time.sleep_ms = dormir
+time.sleep_us = lambda us: None
+
+import machine, network
+from umqtt import simple
+import configuracion as cfg
+import robot, navegacion as nav
+robot.REGISTRO = os.path.join(tempfile.mkdtemp(), 'registro.txt')
+
+SUELO, HUECO = 1 - cfg.SUELO_NIVEL_HUECO, cfg.SUELO_NIVEL_HUECO
+PI, PD = [p for _, p in cfg.SENSORES_SUELO]
+ECHO = {n: e for n, _, e in cfg.SENSORES}
+
+def suelo(i, d): machine.PINES[PI].v, machine.PINES[PD].v = i, d
+def distancias(izq=100, cen=100, der=100):
+    machine.ECO.update({ECHO['izquierdo']: izq, ECHO['central']: cen, ECHO['derecho']: der})
+
+c = simple.MQTTClient()
+r = robot.Robot(c)
+def orden(d): r.al_mensaje(b'comando', json.dumps(d).encode())
+def correr(ms):
+    fin = RELOJ[0] + ms
+    while RELOJ[0] < fin:
+        r.vuelta(); RELOJ[0] += 5
+def ruedas(): return r.m.izq, r.m.der
+def publicados(sufijo): return [json.loads(m) for t, m, _ in c.publicados if t.endswith(sufijo.encode())]
+A = nav.AVANCE
+ok = []
+def bien(texto): ok.append(texto); print('ok:', texto)
+
+suelo(SUELO, SUELO); distancias()
+correr(200); assert ruedas() == (0, 0); bien('quieto al arrancar')
+
+orden({'accion': 'aleatoria', 'minutos': 2})
+assert r.limpiando and r.dur == 120000
+correr(400); assert ruedas() == (A, A), ruedas(); bien('camino libre: avanza recto')
+assert publicados('lidar')[-1]['estado'] == 'aleatoria'
+correr(2100); assert publicados('lidar')[-1] == {'estado': 'aleatoria', 'firmware': cfg.VERSION_FIRMWARE}
+bien('latido lidar = aleatoria mientras limpia')
+
+# Hueco delante a la izquierda: nunca avanza, retrocede, gira a la derecha y retoma.
+suelo(HUECO, SUELO)
+vistos = []
+for _ in range(80):  # 400 ms con hueco
+    r.vuelta(); RELOJ[0] += 5; vistos.append(ruedas())
+assert all(i + d <= 0 for i, d in vistos[1:]), 'con hueco delante avanzo'
+assert any(i < 0 and d < 0 for i, d in vistos), 'no retrocedio'
+suelo(SUELO, SUELO)
+giro = []
+for _ in range(200):
+    r.vuelta(); RELOJ[0] += 5; giro.append(ruedas())
+assert any(i > 0 > d for i, d in giro), 'no giro a la derecha'
+assert not any(i < 0 < d for i, d in giro), 'giro hacia el hueco'
+correr(600); assert ruedas() == (A, A), ruedas()
+bien('hueco delante-izq: nunca avanza, retrocede, gira a la derecha y retoma el avance')
+
+# Filtro de motores (capa a): una orden de avanzar con hueco no avanza aunque venga de fuera.
+suelo(SUELO, HUECO); r.m.vigilar(); r.m.vigilar()
+r.m.mover(200, 100); assert r.m.izq + r.m.der <= 0, (r.m.izq, r.m.der)
+r.m.mover(-150, -150); assert (r.m.izq, r.m.der) == (-150, -150)
+suelo(SUELO, SUELO); r.m.vigilar(); r.m.vigilar(); r.m.mover(0, 0)
+bien('filtro de motores: con hueco ninguna orden avanza, retroceder si')
+
+# Obstaculo delante: gira (en el sitio, una rueda adelante y otra atras).
+orden({'accion': 'aleatoria', 'minutos': 5})
+correr(400); distancias(80, 20, 30)
+g = []
+for _ in range(200):
+    r.vuelta(); RELOJ[0] += 5; g.append(ruedas())
+assert any(i < 0 < d for i, d in g), 'no giro a la izquierda (lado libre)'
+distancias(); correr(1500); assert ruedas() == (A, A)
+bien('obstaculo delante: gira hacia el lado mas libre')
+
+# Encajonado: retrocede antes de girar.
+distancias(15, 15, 15); g = []
+for _ in range(200):
+    r.vuelta(); RELOJ[0] += 5; g.append(ruedas())
+assert (-nav.RETROCESO, -nav.RETROCESO) in g; distancias(); correr(1500)
+bien('encajonado: retrocede')
+
+# Pared a la izquierda: curva a la derecha.
+distancias(10, 100, 100); correr(600); i, d = ruedas(); assert i > d > 0, (i, d)
+distancias(); correr(1000)
+bien('pared lateral izquierda: curva a la derecha')
+
+# Levantado: los dos sin suelo -> se para (no sale del borde a los ~1.2 s o, como mucho, 3 s).
+suelo(HUECO, HUECO); correr(robot.SIN_SUELO_MS + 500)
+assert not r.limpiando and ruedas() == (0, 0), ruedas()
+assert publicados('lidar')[-1]['estado'] == 'inactivo'
+bien('levantado: se para y avisa inactivo')
+
+# Sin escapar del borde nunca (hueco que se mantiene): para tras 2 intentos.
+suelo(SUELO, SUELO); orden({'accion': 'aleatoria', 'minutos': 5}); correr(400)
+suelo(HUECO, SUELO); correr(3000)
+assert not r.limpiando and ruedas() == (0, 0) and r.n.intentos == 2
+bien('2 escapes fallidos: se para')
+
+# Calibracion: modulo al reves (suelo = 1) tambien funciona; senal inestable no arranca.
+suelo(1, 1); orden({'accion': 'aleatoria'}); assert r.limpiando and r.m.nivel_hueco == [0, 0]
+correr(400); assert ruedas() == (A, A)
+suelo(0, 1); correr(100); assert ruedas()[0] + ruedas()[1] <= 0
+orden({'accion': 'parar'}); suelo(SUELO, SUELO)
+class Baila:
+    n = 0
+    def value(s): Baila.n += 1; return Baila.n % 2
+real = r.m.suelo[0]; r.m.suelo[0] = Baila()
+orden({'accion': 'aleatoria'}); assert not r.limpiando
+r.m.suelo[0] = real
+bien('calibracion: da igual activo a 0 o a 1; senal inestable -> no arranca')
+
+# Parar, minutos basura, ordenes desconocidas o ilegibles.
+orden({'accion': 'aleatoria', 'minutos': 'mucho'}); assert r.dur == 30 * 60000
+correr(300); orden({'accion': 'parar'}); assert not r.limpiando and ruedas() == (0, 0)
+bien('"parar" para; minutos basura -> 30')
+for m in ({'accion': 'avanzar', 'ms': 3000}, {'accion': 'lidar'}, {'minutos': 5}, [1, 2], 7):
+    r.al_mensaje(b'comando', json.dumps(m).encode())
+r.al_mensaje(b'comando', b'\xff{no json')
+correr(500); assert not r.limpiando and ruedas() == (0, 0)
+for m in (999, 0, -5, None, 2.7):
+    orden({'accion': 'aleatoria', 'minutos': m}); assert 1 <= r.dur // 60000 <= 120; orden({'accion': 'parar'})
+bien('ordenes desconocidas/ilegibles: no se mueve; minutos fuera de rango se recortan')
+
+# Tiempo cumplido.
+orden({'accion': 'aleatoria', 'minutos': 1}); correr(61000); assert not r.limpiando and ruedas() == (0, 0)
+bien('tiempo cumplido: se para sola')
+
+# Telemetria: claves exactas y tipos que acepta el zod de apps/api/src/telemetria.ts.
+distancias(12.3, None, 250)
+correr(1000)
+t = publicados('telemetria')[-1]
+assert set(t) == {'robot_id', 'distancias_cm', 'bateria_v', 'bateria_porcentaje', 'motores', 'espnow', 'suelo'}, set(t)
+assert t['robot_id'] == cfg.ROBOT_ID
+assert set(t['distancias_cm']) == {'izquierdo', 'central', 'derecho'}
+for v in t['distancias_cm'].values(): assert v is None or (type(v) in (int, float) and 0 <= v <= 400), v
+assert t['distancias_cm']['central'] is None and t['distancias_cm']['izquierdo'] == 12.3
+assert type(t['bateria_v']) is float and 0 <= t['bateria_v'] <= 20
+assert type(t['bateria_porcentaje']) is int and 0 <= t['bateria_porcentaje'] <= 100
+assert set(t['motores']) == {'izquierda_pwm', 'derecha_pwm'}
+for v in t['motores'].values(): assert type(v) is int and -255 <= v <= 255
+assert set(t['espnow']) == {'mensajes_recibidos', 'mensajes_invalidos'}
+assert t['suelo'] == {'izquierdo': False, 'derecho': False}
+suelo(HUECO, SUELO); correr(600); assert publicados('telemetria')[-1]['suelo'] == {'izquierdo': True, 'derecho': False}
+suelo(SUELO, SUELO); distancias()
+for t in publicados('telemetria'):
+    for v in t['motores'].values(): assert type(v) is int and -255 <= v <= 255
+print('   telemetria:', json.dumps(publicados('telemetria')[-1]))
+bien('telemetria con las claves y tipos del backend')
+
+# Los HC-SR04 nunca se disparan con menos de 62 ms entre si.
+disparos = []
+orig = r.s.medir_uno
+r.s.medir_uno = lambda: (disparos.append(RELOJ[0]), orig())
+orden({'accion': 'aleatoria'}); correr(2000); orden({'accion': 'parar'}); correr(1000)
+r.s.medir_uno = orig
+assert min(b - a for a, b in zip(disparos, disparos[1:])) >= cfg.PAUSA_ENTRE_SENSORES_MS
+bien('ultrasonidos: >= 62 ms entre disparos, limpiando y quieto')
+
+# Servidor perdido: limpiando sigue sola; quieto se reinicia a los 15 s.
+orden({'accion': 'aleatoria'}); r.c = None; correr(20000); assert r.limpiando
+r.terminar('prueba')
+try:
+    correr(robot.REINICIO_SIN_SERVIDOR_MS + 200); raise AssertionError('no reinicio')
+except machine.Reinicio:
+    pass
+bien('sin servidor: limpiando sigue; quieto -> machine.reset() a los 15 s')
+
+# main.py de verdad: orden de arranque, LWT, estado retenido, suscripcion, WDT y bucle.
+def arrancar(ms):
+    simple.ULTIMO[:] = []; machine.FEEDS[0] = 0
+    FIN[0] = RELOJ[0] + ms
+    try:
+        exec(compile(open(os.path.join(F3, 'main.py'), encoding='utf-8').read(), 'main.py', 'exec'), {'__name__': '__main__'})
+    finally:
+        FIN[0] = None
+
+machine.ECO.clear(); suelo(SUELO, SUELO)
+simple.ENTRADA[:] = [json.dumps({'accion': 'aleatoria', 'minutos': 3}).encode()]
+try:
+    arrancar(3000); raise AssertionError('main.py termino')
+except Fin:
+    pass
+m = simple.ULTIMO[0]
+pre = ('roomba/%s/' % cfg.ROBOT_ID).encode()
+assert m.lw == (pre + b'estado', json.dumps({'en_linea': False}), True)
+assert m.subs == [pre + b'comando'] and m.kw['ssl'] is True and m.kw['keepalive'] == 10
+assert m.publicados[0] == (pre + b'estado', json.dumps({'en_linea': True, 'firmware': cfg.VERSION_FIRMWARE}), True)
+lat = [json.loads(x) for t, x, _ in m.publicados if t == pre + b'lidar']
+assert lat[0]['estado'] == 'inactivo' and lat[-1]['estado'] == 'aleatoria', lat
+assert any(t == pre + b'telemetria' for t, _, _ in m.publicados)
+assert machine.FEEDS[0] > 100
+assert 'umqtt.simple' in sys.modules and sys.modules['umqtt.simple'].socket.__name__ == '_Socket'
+bien('main.py: WiFi -> TLS (LWT, suscripcion, estado retenido) -> robot, WDT alimentado, orden por MQTT')
+
+simple.FALLA[0] = True
+try:
+    arrancar(30000); raise AssertionError('no reinicio')
+except machine.Reinicio:
+    pass
+bien('main.py sin broker: arranca quieto y se reinicia a los ~15 s')
+simple.FALLA[0] = False
+network.CONECTA[0] = False
+try:
+    arrancar(40000); raise AssertionError('no reinicio')
+except machine.Reinicio:
+    pass
+bien('main.py sin WiFi: tambien se reinicia (y el WDT no salta antes)')
+
+print('TODO OK (%d comprobaciones)' % len(ok))

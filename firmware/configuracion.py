@@ -2,7 +2,7 @@
 # configuracion.py
 
 # ---------- Wi-Fi y MQTT ----------
-WIFI_SSID = "redmi"
+WIFI_SSID = "redmi2"
 WIFI_CLAVE = "31197311"
 
 MQTT_SERVIDOR = "iot-dashboard.tumype.com"
