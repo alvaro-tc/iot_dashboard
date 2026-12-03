@@ -22,10 +22,37 @@ def registrar(texto):
         pass
 
 
+class _Red:
+    # Va en lugar de cliente.sock. umqtt llama setblocking(True) = esperar PARA SIEMPRE (y lo
+    # hace dentro de check_msg, antes de leer el resto, del PUBACK y del callback); aqui True
+    # es "con limite t". Si vence, OSError y robot.py suelta el servidor.
+    t = cfg.TIMEOUT_RED_QUIETO_S
+
+    def __init__(self, tls, crudo):
+        self.tls, self.crudo = tls, crudo
+
+    def setblocking(self, b):
+        self.crudo.settimeout(self.t if b else 0)
+
+    def read(self, n):
+        return self.tls.read(n)
+
+    def write(self, *a):
+        return self.tls.write(*a)
+
+    def close(self):
+        return self.tls.close()
+
+
 class Robot:
 
     def __init__(self, cliente, wdt=None):
         self.c = cliente
+        self.red = None
+        crudo = getattr(cliente, "crudo", None)  # socket TCP bajo el TLS (main.py)
+        if crudo:
+            self.red = cliente.sock = _Red(cliente.sock, crudo)
+            self.red.setblocking(True)  # el publish QoS 1 de main.py lo dejo sin limite
         self.wdt = wdt
         self.m = Motores()
         self.s = Sensores()
@@ -37,6 +64,8 @@ class Robot:
             cliente.set_callback(self.al_mensaje)
 
     def pub(self, topico, datos):
+        if self.wdt:  # una vuelta puede llevar varios publish con su timeout cada uno
+            self.wdt.feed()
         if self.c:
             try:
                 self.c.publish((PREFIJO + topico).encode(), json.dumps(datos))
@@ -107,6 +136,8 @@ class Robot:
             self.wdt.feed()
         if self.c:
             try:
+                if self.red:
+                    self.red.t = cfg.TIMEOUT_RED_LIMPIANDO_S if self.limpiando else cfg.TIMEOUT_RED_QUIETO_S
                 self.c.check_msg()
             except Exception as e:
                 registrar("mqtt caido: %s" % e)
@@ -150,6 +181,11 @@ def main(cliente, wdt=None):
             os.remove(REGISTRO)
     except OSError:
         pass
+    if wdt:
+        try:  # ya conectado: un cuelgue con ruedas en marcha dura 5 s, no 30
+            wdt = machine.WDT(timeout=cfg.WDT_MARCHA_MS)
+        except Exception as e:
+            registrar("wdt sigue en 30 s: %s" % e)
     r = Robot(cliente, wdt)
     registrar("arranque %s causa %s servidor %s" % (cfg.VERSION_FIRMWARE, machine.reset_cause(), bool(cliente)))
     r.latido()

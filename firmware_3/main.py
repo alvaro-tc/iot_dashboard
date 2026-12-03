@@ -21,13 +21,15 @@ try:
     import socket as _so
     import umqtt.simple
 
-    class _Socket:  # umqtt abre el socket sin timeout: este le pone 10 s
+    class _Socket:  # umqtt abre el socket sin timeout: este le pone 10 s y lo guarda
         getaddrinfo = _so.getaddrinfo
+        ultimo = None
 
         @staticmethod
         def socket(*a):
             s = _so.socket(*a)
             s.settimeout(10)
+            _Socket.ultimo = s
             return s
 
     umqtt.simple.socket = _Socket
@@ -39,6 +41,7 @@ try:
     c.set_callback(lambda t, m: None)  # robot.py pone el bueno
     c.subscribe(("roomba/%s/comando" % cfg.ROBOT_ID).encode(), qos=1)
     c.publish(estado, json.dumps({"en_linea": True, "firmware": cfg.VERSION_FIRMWARE}), retain=True, qos=1)
+    c.crudo = _Socket.ultimo  # robot.py le repone el timeout tras cada check_msg
     cliente = c
     print("[f3] servidor conectado")
 except Exception as e:

@@ -12,6 +12,7 @@ def _real(pwm):
 
 
 AVANCE = _real(165)
+AVANCE_CAUTELA = _real(125)  # cerca de un borde: frena en menos distancia
 CURVA = _real(100)
 GIRO = _real(165)
 RETROCESO = _real(150)
@@ -24,7 +25,14 @@ LATERAL_BLOQUEADO = 22
 GIRO_MS = 300
 RETROCESO_MS = 280
 CURVA_MS = 260
-ESCAPE_BORDE_MS = ((330, 310), (250, 230))  # (retroceso, giro) por intento; despues, parar
+# (retroceso, giro) del escape segun cuantos bordes recuerda: cada uno gira mas (~70, ~120,
+# ~180 grados a GIRO; medir en el robot). Retroceso corto: detras no hay sensores.
+ESCAPE_BORDE_MS = ((300, 280), (320, 450), (340, 650))
+MAX_INTENTOS = 3  # escapes seguidos sin volver a ver suelo: parar
+# Memoria del cuarto: los bordes de los ultimos MEMORIA_BORDE_MS. Mientras hay alguno se va a
+# AVANCE_CAUTELA y, sin otra pista, se gira hacia el lado contrario al ultimo borde.
+# ponytail: memoria por tiempo, no por posicion (sin encoders); mapa de bordes si se ponen.
+MEMORIA_BORDE_MS = 8000
 
 
 class Navegacion:
@@ -37,6 +45,9 @@ class Navegacion:
         self.en_borde = False
         self.intentos = 0
         self.alternar = False
+        self.reloj = 0  # ms sumando dt
+        self.bordes = []  # reloj de cada borde reciente
+        self.borde_izq = None  # True = el ultimo borde de un solo lado estaba a la izquierda
         self.hist = {n: [LEJOS] * 3 for n in NOMBRES}
 
     def _a_izquierda(self, izq, der):
@@ -44,6 +55,8 @@ class Navegacion:
             return True
         if der > izq + 6:
             return False
+        if self.bordes and self.borde_izq is not None:
+            return not self.borde_izq
         self.alternar = not self.alternar
         return self.alternar
 
@@ -54,12 +67,18 @@ class Navegacion:
             h.pop(0)
             h.append(LEJOS if dist[n] is None else dist[n])
         izq, centro, der = [sorted(self.hist[n])[1] for n in NOMBRES]  # mediana de 3
+        self.reloj += dt
+        while self.bordes and self.reloj - self.bordes[0] > MEMORIA_BORDE_MS:
+            self.bordes.pop(0)
 
         if (hueco_izq or hueco_der) and not self.en_borde:
-            if self.intentos >= len(ESCAPE_BORDE_MS):
+            if self.intentos >= MAX_INTENTOS:
                 return None
+            if hueco_izq != hueco_der:
+                self.borde_izq = hueco_izq
             a_izq = hueco_der if hueco_izq != hueco_der else self._a_izquierda(izq, der)
-            atras, giro = ESCAPE_BORDE_MS[self.intentos]
+            atras, giro = ESCAPE_BORDE_MS[min(len(self.bordes), len(ESCAPE_BORDE_MS) - 1)]
+            self.bordes.append(self.reloj)
             self.intentos += 1
             self.en_borde = True
             g = -GIRO if a_izq else GIRO
@@ -68,6 +87,7 @@ class Navegacion:
             self.intentos = 0
 
         if not self.plan:
+            avance = AVANCE_CAUTELA if self.bordes else AVANCE
             crudo = dist["central"]
             if (crudo is not None and crudo <= FRENTE_EMERGENCIA) or centro < FRENTE \
                     or (izq < LATERAL and der < LATERAL):
@@ -75,11 +95,11 @@ class Navegacion:
                     self.plan.append([RETROCESO_MS, -RETROCESO, -RETROCESO])
                 self.plan.append([GIRO_MS, None, None])
             elif izq < LATERAL:
-                self.plan = [[CURVA_MS, AVANCE, CURVA]]  # curva a la derecha
+                self.plan = [[CURVA_MS, avance, CURVA]]  # curva a la derecha
             elif der < LATERAL:
-                self.plan = [[CURVA_MS, CURVA, AVANCE]]  # curva a la izquierda
+                self.plan = [[CURVA_MS, CURVA, avance]]  # curva a la izquierda
             else:
-                return AVANCE, AVANCE
+                return avance, avance
 
         paso = self.plan[0]
         if paso[1] is None:  # el lado se elige al empezar el giro (tras retroceder)

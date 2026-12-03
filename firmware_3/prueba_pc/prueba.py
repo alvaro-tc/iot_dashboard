@@ -41,6 +41,7 @@ def correr(ms):
 def ruedas(): return r.m.izq, r.m.der
 def publicados(sufijo): return [json.loads(m) for t, m, _ in c.publicados if t.endswith(sufijo.encode())]
 A = nav.AVANCE
+AC = nav.AVANCE_CAUTELA
 ok = []
 def bien(texto): ok.append(texto); print('ok:', texto)
 
@@ -67,13 +68,14 @@ for _ in range(200):
     r.vuelta(); RELOJ[0] += 5; giro.append(ruedas())
 assert any(i > 0 > d for i, d in giro), 'no giro a la derecha'
 assert not any(i < 0 < d for i, d in giro), 'giro hacia el hueco'
-correr(600); assert ruedas() == (A, A), ruedas()
-bien('hueco delante-izq: nunca avanza, retrocede, gira a la derecha y retoma el avance')
+correr(600); assert ruedas() == (AC, AC), ruedas()
+bien('hueco delante-izq: nunca avanza, retrocede, gira a la derecha y retoma (despacio)')
 
 # Filtro de motores (capa a): una orden de avanzar con hueco no avanza aunque venga de fuera.
 suelo(SUELO, HUECO); r.m.vigilar(); r.m.vigilar()
 r.m.mover(200, 100); assert r.m.izq + r.m.der <= 0, (r.m.izq, r.m.der)
-r.m.mover(-150, -150); assert (r.m.izq, r.m.der) == (-150, -150)
+r.m.mover(-150, -150); RELOJ[0] += cfg.FRENO_CAMBIO_MS; r.m.vigilar()
+assert (r.m.izq, r.m.der) == (-150, -150)
 suelo(SUELO, SUELO); r.m.vigilar(); r.m.vigilar(); r.m.mover(0, 0)
 bien('filtro de motores: con hueco ninguna orden avanza, retroceder si')
 
@@ -105,11 +107,11 @@ assert not r.limpiando and ruedas() == (0, 0), ruedas()
 assert publicados('lidar')[-1]['estado'] == 'inactivo'
 bien('levantado: se para y avisa inactivo')
 
-# Sin escapar del borde nunca (hueco que se mantiene): para tras 2 intentos.
+# Sin escapar del borde nunca (hueco que se mantiene): para tras MAX_INTENTOS.
 suelo(SUELO, SUELO); orden({'accion': 'aleatoria', 'minutos': 5}); correr(400)
-suelo(HUECO, SUELO); correr(3000)
-assert not r.limpiando and ruedas() == (0, 0) and r.n.intentos == 2
-bien('2 escapes fallidos: se para')
+suelo(HUECO, SUELO); correr(4000)
+assert not r.limpiando and ruedas() == (0, 0) and r.n.intentos == nav.MAX_INTENTOS
+bien('%d escapes fallidos: se para' % nav.MAX_INTENTOS)
 
 # Calibracion: modulo al reves (suelo = 1) tambien funciona; senal inestable no arranca.
 suelo(1, 1); orden({'accion': 'aleatoria'}); assert r.limpiando and r.m.nivel_hueco == [0, 0]
@@ -171,6 +173,53 @@ r.s.medir_uno = orig
 assert min(b - a for a, b in zip(disparos, disparos[1:])) >= cfg.PAUSA_ENTRE_SENSORES_MS
 bien('ultrasonidos: >= 62 ms entre disparos, limpiando y quieto')
 
+# Memoria de bordes: despacio tras un borde, cada escape gira mas, sin pista se aleja del
+# ultimo borde, y pasada la memoria vuelve a la velocidad normal.
+orden({'accion': 'aleatoria', 'minutos': 5}); distancias(); suelo(SUELO, SUELO); correr(400)
+assert ruedas() == (A, A)
+def escape(i, d):
+    suelo(i, d); correr(250); suelo(SUELO, SUELO); g = []
+    for _ in range(300):
+        r.vuelta(); RELOJ[0] += 5; g.append(ruedas())
+    return g
+giro_der = lambda g: sum(1 for i, d in g if i > 0 > d)
+g1 = escape(HUECO, SUELO); assert ruedas() == (AC, AC), ruedas()
+g2 = escape(HUECO, SUELO); assert giro_der(g2) > giro_der(g1), (giro_der(g1), giro_der(g2))
+g3 = escape(HUECO, HUECO)  # de frente y distancias iguales: lejos del ultimo borde (izq)
+assert giro_der(g3) and not any(i < 0 < d for i, d in g3)
+correr(nav.MEMORIA_BORDE_MS + 500); assert r.limpiando and ruedas() == (A, A), ruedas()
+orden({'accion': 'parar'})
+bien('memoria de bordes: cautela, escapes crecientes, se aleja del ultimo borde, olvida')
+
+# IRQ del suelo: corta el avance sin esperar al bucle; un flanco falso (errata GPIO36) no.
+orden({'accion': 'aleatoria'}); correr(400); assert ruedas() == (A, A)
+irq = machine.PINES[PI].irq_handler
+irq(machine.PINES[PI]); assert ruedas() == (A, A)
+suelo(HUECO, SUELO); irq(machine.PINES[PI]); assert sum(ruedas()) <= 0, ruedas()
+suelo(SUELO, SUELO); orden({'accion': 'parar'}); correr(20)
+bien('IRQ del suelo: corta al instante; flanco falso ignorado')
+
+# Freno: 0 = IN1=IN2=1 (short brake); invertir pasa antes por FRENO_CAMBIO_MS frenado.
+for a, b, _, _ in r.m.ruedas: assert a.v == 1 and b.v == 1
+r.m.mover(150, 150); r.m.mover(-150, -150); assert ruedas() == (0, 0)
+RELOJ[0] += cfg.FRENO_CAMBIO_MS; r.m.vigilar(); assert ruedas() == (-150, -150)
+r.m.mover(0, 0)
+bien('freno en corto y pausa antes de invertir (brownout)')
+
+# Socket: el setblocking(True) de umqtt (= sin limite) pasa a ser "con limite", corto limpiando.
+class Crudo:
+    t = []
+    def settimeout(s, x): Crudo.t.append(x)
+class Tls:
+    def write(s, *a): return len(a[0])
+r.red = robot._Red(Tls(), Crudo())
+correr(20); r.red.setblocking(True); assert Crudo.t[-1] == cfg.TIMEOUT_RED_QUIETO_S
+orden({'accion': 'aleatoria'}); correr(20); r.red.setblocking(True)
+assert Crudo.t[-1] == cfg.TIMEOUT_RED_LIMPIANDO_S
+r.red.setblocking(False); assert Crudo.t[-1] == 0 and r.red.write(b'abc') == 3
+orden({'accion': 'parar'}); r.red = None
+bien('socket: setblocking(True) de umqtt nunca es "esperar para siempre"')
+
 # Servidor perdido: limpiando sigue sola; quieto se reinicia a los 15 s.
 orden({'accion': 'aleatoria'}); r.c = None; correr(20000); assert r.limpiando
 r.terminar('prueba')
@@ -204,6 +253,7 @@ lat = [json.loads(x) for t, x, _ in m.publicados if t == pre + b'lidar']
 assert lat[0]['estado'] == 'inactivo' and lat[-1]['estado'] == 'aleatoria', lat
 assert any(t == pre + b'telemetria' for t, _, _ in m.publicados)
 assert machine.FEEDS[0] > 100
+assert machine.TIMEOUTS_WDT[-2:] == [30000, cfg.WDT_MARCHA_MS], machine.TIMEOUTS_WDT
 assert 'umqtt.simple' in sys.modules and sys.modules['umqtt.simple'].socket.__name__ == '_Socket'
 bien('main.py: WiFi -> TLS (LWT, suscripcion, estado retenido) -> robot, WDT alimentado, orden por MQTT')
 

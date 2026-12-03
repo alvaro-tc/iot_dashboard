@@ -5,8 +5,9 @@ ECO = {}     # pin ECHO -> cm (None = sin eco)
 FEEDS = [0]
 class Reinicio(Exception): pass
 class Pin:
-    OUT = 1; IN = 0; PULL_UP = 2
-    def __init__(s, n, *a, **k): s.n = n; s.v = k.get('value', 0); PINES[n] = s
+    OUT = 1; IN = 0; PULL_UP = 2; IRQ_FALLING = 1; IRQ_RISING = 2
+    def __init__(s, n, *a, **k): s.n = n; s.v = k.get('value', 0); s.irq_handler = None; PINES[n] = s
+    def irq(s, handler=None, trigger=0): s.irq_handler = handler
     def value(s, v=None):
         if v is None: return s.v
         s.v = v
@@ -21,8 +22,9 @@ class ADC:
 def time_pulse_us(pin, nivel, timeout):
     cm = ECO.get(pin.n, 100)
     return -1 if cm is None else int(cm * 58)
+TIMEOUTS_WDT = []
 class WDT:  # salta (AssertionError) si pasa mas de `timeout` sin feed()
-    def __init__(s, timeout): s.timeout = timeout; s.ultimo = _t.ticks_ms()
+    def __init__(s, timeout): s.timeout = timeout; s.ultimo = _t.ticks_ms(); TIMEOUTS_WDT.append(timeout)
     def feed(s):
         assert _t.ticks_ms() - s.ultimo <= s.timeout, 'el WDT habria reiniciado la placa'
         s.ultimo = _t.ticks_ms(); FEEDS[0] += 1

@@ -14,7 +14,7 @@ ROBOT_ID = "roomba-8h605el4"
 MQTT_CLAVE = "vG_uv8qzb0A8M4EVJWqZj_snUfqvenxG"
 
 # Version que el robot anuncia al conectar (max 32 caracteres).
-VERSION_FIRMWARE = "1.2.0-f3"
+VERSION_FIRMWARE = "1.3.0-f3"
 
 # ---------- TB6612FNG ----------
 # Rueda izquierda: PWMA, AIN1, AIN2
@@ -83,3 +83,17 @@ TIEMPO_MAXIMO_ECO_US = 18000
 
 # Entre disparos de HC-SR04: sin eco ECHO queda alto ~38 ms y un disparo antes se ignora (null).
 PAUSA_ENTRE_SENSORES_MS = 62
+
+# ---------- Seguridad (el cuelgue al evitar caidas) ----------
+# umqtt.check_msg() deja el socket BLOQUEANTE PARA SIEMPRE (setblocking(True)): con WiFi malo un
+# publish se quedaba esperando con las ruedas avanzando. robot._Red lo cambia por este limite; si
+# vence, se suelta el servidor y se sigue limpiando sin el (y sin "parar" remoto hasta acabar).
+# Un publish son ~4 escrituras. Mas corto = menos tiempo a ciegas; mas largo = menos cortes.
+TIMEOUT_RED_LIMPIANDO_S = 0.5
+TIMEOUT_RED_QUIETO_S = 1
+
+# Watchdog con el robot ya en marcha (el de main.py es de 30 s por WiFi + TLS). > 4 x quieto.
+WDT_MARCHA_MS = 5000
+
+# Freno antes de invertir una rueda (pico de corriente -> brownout). Subir si aun reinicia.
+FRENO_CAMBIO_MS = 80
