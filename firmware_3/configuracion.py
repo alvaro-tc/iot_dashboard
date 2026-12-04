@@ -14,7 +14,7 @@ ROBOT_ID = "roomba-8h605el4"
 MQTT_CLAVE = "vG_uv8qzb0A8M4EVJWqZj_snUfqvenxG"
 
 # Version que el robot anuncia al conectar (max 32 caracteres).
-VERSION_FIRMWARE = "1.3.0-f3"
+VERSION_FIRMWARE = "1.3.1-f3"
 
 # ---------- TB6612FNG ----------
 # Rueda izquierda: PWMA, AIN1, AIN2
@@ -34,6 +34,12 @@ PIN_STBY = 4
 INVERTIR_IZQUIERDA = False
 INVERTIR_DERECHA = True
 
+# Recta: si el robot se desvia a la DERECHA, la izquierda corre mas: baja AJUSTE_IZQUIERDA
+# (0.95, 0.90...). Si se desvia a la IZQUIERDA, baja AJUSTE_DERECHA. Nunca por encima de 1.0.
+# Se mide con la prueba de recta de PRUEBAS_ESP32.md (fase 1b).
+AJUSTE_IZQUIERDA = 1.0
+AJUSTE_DERECHA = 1.0
+
 # ---------- HC-SR04 ----------
 # (nombre, TRIG, ECHO)
 SENSORES = (
@@ -45,10 +51,18 @@ SENSORES = (
 # ---------- TCRT5000 (anticaidas, los dos delante) ----------
 # (nombre, pin DO). OJO: 34-39 no tienen pull-up interno: si se suelta el cable de DO el pin
 # flota. Revisa ese cable antes de cada prueba (o 10k de DO a 3.3 V).
+# Como el firmware de referencia (IR_IZQUIERDO = 35, IR_DERECHO = 36). Cruzados, el escape del
+# borde gira HACIA el hueco: si al tapar/destapar el izquierdo el widget marca el derecho,
+# intercambia estos dos numeros.
 SENSORES_SUELO = (
-    ("izquierdo", 36),
-    ("derecho", 35),
+    ("izquierdo", 35),
+    ("derecho", 36),
 )
+
+# ---------- LED de estado ----------
+# Fijo = limpiando; 2 destellos = quieto esperando orden; 3 = sensores de suelo inestables
+# (no limpia); 4 = borde/hueco visto (o parado por borde hasta la siguiente limpieza).
+PIN_LED = 33
 
 # Nivel de DO sin suelo hasta la calibracion (al empezar la limpieza se aprende el real).
 SUELO_NIVEL_HUECO = 1
@@ -68,6 +82,10 @@ MUESTRAS_BATERIA = 16
 # 2 celdas Li-ion. Igual que BATERIA_MIN_V/MAX_V de packages/shared/src/robot.ts.
 VOLTAJE_MIN_BATERIA = 6.6
 VOLTAJE_MAX_BATERIA = 8.4
+
+# Misma velocidad con bateria llena o gastada: por encima de esta tension el PWM se reduce en
+# proporcion (8.4 V -> x0.88). Bajarla = mas lento siempre.
+VOLTAJE_REFERENCIA = 7.4
 
 # ---------- Control ----------
 PWM_MAXIMO = 255

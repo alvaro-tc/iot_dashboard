@@ -2,6 +2,7 @@
 # aleatoria. main.py ya conecto (o no) el MQTT: aqui NUNCA se reconecta; quieto y sin
 # servidor, se reinicia la placa.
 import json, os, time, machine
+from machine import Pin
 import configuracion as cfg
 from motores import Motores
 from sensores import Sensores
@@ -11,6 +12,12 @@ REGISTRO = "registro.txt"  # sin USB, lo unico que queda: mpremote connect COM5 
 PREFIJO = "roomba/%s/" % cfg.ROBOT_ID
 SIN_SUELO_MS = 3000  # los dos sensores sin suelo: levantado
 REINICIO_SIN_SERVIDOR_MS = 15000
+# Tramos encendidos en un ciclo de 1800 ms (patrones del firmware de referencia). LISTO = fijo.
+LED = {
+    "ARRANQUE": ((0, 120), (260, 380)),
+    "ERROR_IR": ((0, 120), (260, 380), (520, 640)),
+    "PRECIPICIO": ((0, 100), (210, 310), (420, 520), (630, 730)),
+}
 
 
 def registrar(texto):
@@ -57,6 +64,13 @@ class Robot:
         self.m = Motores()
         self.s = Sensores()
         self.n = Navegacion()
+        self.led = Pin(cfg.PIN_LED, Pin.OUT, value=0)
+        self.precipicio = False  # parado por borde: 4 destellos hasta la siguiente limpieza
+        # Como la referencia: calibra al arrancar (465 ms, el WDT es de 5 s), asi el anticaidas,
+        # el LED y la telemetria del suelo valen ya quieto. Se repite al empezar cada limpieza.
+        self.error_ir = not self.m.calibrar()
+        if self.error_ir:
+            registrar("sensores de suelo inestables al arrancar")
         self.limpiando = False
         self.inicio = self.dur = self.t_decision = self.t_sensor = self.t_tele = self.t_latido = 0
         self.sin_suelo = self.sin_servidor = None
@@ -95,9 +109,11 @@ class Robot:
         except (TypeError, ValueError):
             minutos = 30
         self.m.mover(0, 0)
-        if not self.m.calibrar():
+        self.error_ir = not self.m.calibrar()
+        if self.error_ir:
             registrar("sensores de suelo inestables: no limpio")
             return
+        self.precipicio = False
         self.n.reiniciar()
         self.limpiando = True
         self.inicio = self.t_decision = time.ticks_ms()
@@ -123,13 +139,28 @@ class Robot:
             if self.sin_suelo is None:
                 self.sin_suelo = ahora
             if time.ticks_diff(ahora, self.sin_suelo) > SIN_SUELO_MS:
+                self.precipicio = True
                 return self.terminar("levantado")
         else:
             self.sin_suelo = None
         r = self.n.decidir(self.s.d, dt, hi, hd)
         if r is None:
+            self.precipicio = True
             return self.terminar("no sale del borde")
         self.m.mover(r[0], r[1])
+
+    def estado_led(self):
+        if self.error_ir:
+            return "ERROR_IR"
+        if self.precipicio or self.m.hueco[0] or self.m.hueco[1] or (self.limpiando and self.n.en_borde):
+            return "PRECIPICIO"
+        return "LISTO" if self.limpiando else "ARRANQUE"
+
+    def actualizar_led(self, ahora):
+        # Sin sleep: solo mira el reloj (el bucle no puede bloquearse por el LED).
+        e = self.estado_led()
+        t = ahora % 1800
+        self.led.value(1 if e == "LISTO" or any(a <= t < b for a, b in LED.get(e, ())) else 0)
 
     def vuelta(self):
         if self.wdt:
@@ -153,6 +184,7 @@ class Robot:
         if time.ticks_diff(ahora, self.t_tele) >= cfg.INTERVALO_MQTT_MS:
             self.t_tele = ahora
             v, p = self.s.bateria()
+            self.m.bateria(v)
             self.pub("telemetria", {
                 "robot_id": cfg.ROBOT_ID,
                 "distancias_cm": dict(self.s.d),
@@ -162,6 +194,7 @@ class Robot:
                 "espnow": {"mensajes_recibidos": 0, "mensajes_invalidos": 0},  # sin mando
                 "suelo": {"izquierdo": self.m.hueco[0], "derecho": self.m.hueco[1]},
             })
+        self.actualizar_led(ahora)
         if self.limpiando and time.ticks_diff(ahora, self.t_latido) >= 2000:
             self.t_latido = ahora
             self.latido()

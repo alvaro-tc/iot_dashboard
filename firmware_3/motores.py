@@ -17,9 +17,11 @@ class Motores:
     def __init__(self):
         Pin(cfg.PIN_STBY, Pin.OUT).value(1)
         self.ruedas = [
-            (Pin(a, Pin.OUT), Pin(b, Pin.OUT), PWM(Pin(p), freq=cfg.FRECUENCIA_PWM, duty=0), inv)
-            for a, b, p, inv in ((cfg.PIN_AIN1, cfg.PIN_AIN2, cfg.PIN_PWMA, cfg.INVERTIR_IZQUIERDA),
-                                 (cfg.PIN_BIN1, cfg.PIN_BIN2, cfg.PIN_PWMB, cfg.INVERTIR_DERECHA))]
+            (Pin(a, Pin.OUT), Pin(b, Pin.OUT), PWM(Pin(p), freq=cfg.FRECUENCIA_PWM, duty=0), inv, k)
+            for a, b, p, inv, k in (
+                (cfg.PIN_AIN1, cfg.PIN_AIN2, cfg.PIN_PWMA, cfg.INVERTIR_IZQUIERDA, cfg.AJUSTE_IZQUIERDA),
+                (cfg.PIN_BIN1, cfg.PIN_BIN2, cfg.PIN_PWMB, cfg.INVERTIR_DERECHA, cfg.AJUSTE_DERECHA))]
+        self.escala = 1.0  # robot.py la baja con la bateria llena (VOLTAJE_REFERENCIA)
         # Sin pull-up interno en 34-39 (ver configuracion.py).
         self.suelo = [Pin(p, Pin.IN, Pin.PULL_UP) if p < 34 else Pin(p, Pin.IN)
                       for _, p in cfg.SENSORES_SUELO]
@@ -56,6 +58,15 @@ class Motores:
             self.seguidas[k] = self.seguidas[k] + 1 if p.value() == self.nivel_hueco[k] else 0
             self.hueco[k] = self.seguidas[k] >= cfg.SUELO_LECTURAS
         self._aplicar()
+
+    def bateria(self, v):
+        # Llena = motores mas rapidos con el mismo PWM: se escala a VOLTAJE_REFERENCIA.
+        # < 5 V = lectura rota (divisor suelto): sin escala.
+        k = min(1.0, cfg.VOLTAJE_REFERENCIA / v) if v > 5 else 1.0
+        if abs(k - self.escala) > 0.02:  # sin reescribir el PWM por el ruido del ADC
+            self.escala = k
+            self.izq = self.der = None  # fuerza reescribir el PWM con la orden actual
+            self._aplicar()
 
     def calibrar(self):
         # Con el robot en el suelo: el nivel normal de cada sensor; hueco es el contrario.
@@ -98,9 +109,16 @@ class Motores:
                 self.t_freno = None  # ticks_ms da la vuelta a los ~6 dias
         if (i, d) != (self.izq, self.der):
             self.izq, self.der = i, d
-            for (a, b, pwm, inv), v in zip(self.ruedas, (i, d)):
+            for (a, b, pwm, inv, k), v in zip(self.ruedas, (i, d)):
                 e = -v if inv else v
                 # 0 = IN1=IN2=1: freno en corto del TB6612 (con 0/0 rodaba por inercia).
                 a.value(0 if e < 0 else 1)
                 b.value(0 if e > 0 else 1)
-                pwm.duty_u16(int((MIN + abs(v) * (MAX - MIN) / MAX) * 65535 / MAX) if v else 0)
+                pwm.duty_u16(_duty(v, k * self.escala))
+
+
+def _duty(v, k):
+    # 1..255 -> PWM_MINIMO..255, por el ajuste de rueda y bateria, nunca bajo el minimo (zumba).
+    if not v:
+        return 0
+    return int(max(MIN, (MIN + abs(v) * (MAX - MIN) / MAX) * k) * 65535 / MAX)

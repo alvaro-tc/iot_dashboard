@@ -11,11 +11,13 @@ def _real(pwm):
     return max(1, (pwm - cfg.PWM_MINIMO) * cfg.PWM_MAXIMO // (cfg.PWM_MAXIMO - cfg.PWM_MINIMO))
 
 
-AVANCE = _real(165)
-AVANCE_CAUTELA = _real(125)  # cerca de un borde: frena en menos distancia
-CURVA = _real(100)
-GIRO = _real(165)
-RETROCESO = _real(150)
+# Velocidades a VOLTAJE_REFERENCIA (con la bateria llena motores.py las baja solo).
+# Si aun va rapido: baja AVANCE primero (no menos de ~120: en alfombra se queda parado).
+AVANCE = _real(140)
+AVANCE_CAUTELA = _real(115)  # cerca de un borde: frena en menos distancia
+CURVA = _real(95)
+GIRO = _real(155)
+RETROCESO = _real(140)
 
 FRENTE = 28
 FRENTE_EMERGENCIA = 12  # lectura cruda, sin esperar a la mediana

@@ -126,7 +126,16 @@ Al acabar, volver a poner main.py:
       (si sale, esta MicroPython no deja cambiar el WDT: actualizar MicroPython).
 - [ ] WDT de 5 s de verdad: `mpremote connect COM5 repl`, Ctrl-C y cronometrar. PASA: se reinicia
       a los ~5 s (no a los 30) y el registro dice `causa 3`.
-- [ ] Quieto al arrancar: ruedas paradas hasta la orden.
+- [ ] Quieto al arrancar: ruedas paradas hasta la orden. LED (GPIO33): 2 destellos cada ~2 s.
+- [ ] LED: levantar el robot quieto -> 4 destellos; apoyarlo -> 2. Limpiando -> fijo. Con el
+      cable DO de un TCRT suelto al arrancar o al empezar -> 3 destellos y no limpia.
+- [ ] LADO de los sensores de suelo (el escape depende de esto): robot quieto, quitar la tira
+      SOLO del izquierdo -> el widget de suelo marca IZQUIERDO. Si marca el derecho, intercambiar
+      35 y 36 en SENSORES_SUELO (configuracion.py) y repetir.
+- [ ] Recta (en el suelo, 2 m de pasillo despejado, sin nada a < 25 cm de los lados): limpieza
+      de 1 min y medir cuanto se aparta de la linea a los 2 m. PASA: < 10 cm. Si se va a la
+      derecha, AJUSTE_IZQUIERDA = 0.95 (luego 0.92, 0.90...); a la izquierda, AJUSTE_DERECHA.
+      Repetir con la bateria baja: si cambia mucho, es la bateria y no el ajuste.
 - [ ] "Limpieza aleatoria" (2 min) desde el dashboard con la tira puesta: avanzan las dos.
 - [ ] Mano a 20 cm del central: gira. Mano a 10 cm del izquierdo: curva a la derecha.
 - [ ] Quitar la tira de un lado: retrocede, gira hacia el otro lado, retoma MAS LENTO
@@ -196,6 +205,9 @@ Limpieza de 30 min desde el dashboard; tu mirando, sin tocarlo.
 | Asoma demasiado al borde | configuracion.py / navegacion.py | bajar SUELO_LECTURAS a 1; bajar AVANCE_CAUTELA / AVANCE (`_real(...)`) |
 | La alfombra oscura es "hueco" | TCRT5000 | potenciometro (fase 1a); si no hay punto, sin esa alfombra |
 | `sensores de suelo inestables` | cableado | cable DO (GPIO 34-39 sin pull-up: 10k a 3.3 V), potenciometro |
+| Va demasiado rapido | navegacion.py / configuracion.py | bajar AVANCE (`_real(140)` -> 125); o bajar VOLTAJE_REFERENCIA |
+| Se desvia en recta | configuracion.py | AJUSTE_IZQUIERDA / AJUSTE_DERECHA (bajar el de la rueda rapida) |
+| Escapa del borde HACIA el hueco | configuracion.py | intercambiar 35 y 36 en SENSORES_SUELO |
 | Gira poco / mucho al escapar | navegacion.py | ESCAPE_BORDE_MS (segundo numero de cada par = ms de giro) |
 | Vuelve al mismo borde enseguida | navegacion.py | subir MEMORIA_BORDE_MS (8000 -> 15000) |
 | Va lento casi siempre | navegacion.py | bajar MEMORIA_BORDE_MS |

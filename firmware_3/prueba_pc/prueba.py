@@ -200,11 +200,85 @@ suelo(SUELO, SUELO); orden({'accion': 'parar'}); correr(20)
 bien('IRQ del suelo: corta al instante; flanco falso ignorado')
 
 # Freno: 0 = IN1=IN2=1 (short brake); invertir pasa antes por FRENO_CAMBIO_MS frenado.
-for a, b, _, _ in r.m.ruedas: assert a.v == 1 and b.v == 1
+for a, b, _, _, _ in r.m.ruedas: assert a.v == 1 and b.v == 1
 r.m.mover(150, 150); r.m.mover(-150, -150); assert ruedas() == (0, 0)
 RELOJ[0] += cfg.FRENO_CAMBIO_MS; r.m.vigilar(); assert ruedas() == (-150, -150)
 r.m.mover(0, 0)
 bien('freno en corto y pausa antes de invertir (brownout)')
+
+# Pines del suelo como el firmware de referencia (IR_IZQUIERDO = 35, IR_DERECHO = 36).
+assert dict(cfg.SENSORES_SUELO) == {'izquierdo': 35, 'derecho': 36}
+assert PI == 35 and PD == 36
+bien('pines de suelo = referencia (izq 35, der 36)')
+
+# LED (GPIO33): muestreado a lo largo de un ciclo de 1800 ms, cuenta los destellos.
+LED_PIN = machine.PINES[cfg.PIN_LED]
+def destellos():
+    while RELOJ[0] % 1800 != 1795:  # empezar justo antes de un ciclo
+        r.vuelta(); RELOJ[0] += 5
+    vals = []
+    for _ in range(361):
+        r.vuelta(); vals.append(LED_PIN.v); RELOJ[0] += 5
+    if all(vals[1:]): return 'fijo'
+    return sum(1 for a, b in zip(vals, vals[1:]) if a == 0 and b == 1)
+suelo(SUELO, SUELO); distancias(); orden({'accion': 'parar'}); r.precipicio = False
+assert destellos() == 2, 'quieto: 2 destellos'
+orden({'accion': 'aleatoria', 'minutos': 5}); correr(200)
+assert destellos() == 'fijo', 'limpiando: fijo'
+orden({'accion': 'parar'})
+suelo(HUECO, HUECO); r.m.vigilar(); r.m.vigilar()
+assert destellos() == 4, 'hueco (robot levantado quieto): 4'
+suelo(SUELO, SUELO); correr(20); assert destellos() == 2
+orden({'accion': 'aleatoria', 'minutos': 5}); correr(400); suelo(HUECO, HUECO)
+correr(robot.SIN_SUELO_MS + 500); suelo(SUELO, SUELO); correr(20)
+assert not r.limpiando and destellos() == 4, 'parado por borde: 4 hasta la siguiente limpieza'
+orden({'accion': 'aleatoria', 'minutos': 5}); correr(200); assert destellos() == 'fijo'
+orden({'accion': 'parar'})
+real = r.m.suelo[0]; r.m.suelo[0] = Baila(); orden({'accion': 'aleatoria'}); r.m.suelo[0] = real
+assert not r.limpiando and destellos() == 3, 'calibracion inestable: 3'
+orden({'accion': 'aleatoria'}); correr(20); assert destellos() == 'fijo'; orden({'accion': 'parar'})
+bien('LED: quieto 2, limpiando fijo, hueco/borde 4, suelo inestable 3')
+
+# Sin bloqueos: limpiando, NINGUNA vuelta duerme (solo calibrar al empezar). Con el reloj
+# virtual cualquier sleep_ms se veria aqui.
+dormidas = []
+time.sleep_ms = lambda ms: dormidas.append(ms) or dormir(ms)
+orden({'accion': 'aleatoria'}); dormidas.clear()
+for paso in (lambda: distancias(), lambda: distancias(80, 20, 30), lambda: distancias(10, 100, 100),
+             lambda: suelo(HUECO, SUELO), lambda: suelo(SUELO, SUELO), lambda: distancias(15, 15, 15)):
+    paso(); correr(800)
+assert dormidas == [], dormidas
+time.sleep_ms = dormir; orden({'accion': 'parar'}); suelo(SUELO, SUELO); distancias()
+bien('sin bloqueos: limpiando no hay ningun sleep en el bucle')
+
+# Velocidad: AVANCE (PWM real) por debajo de la de antes (165) y nunca bajo el minimo.
+import motores
+real_pwm = lambda v: cfg.PWM_MINIMO + v * (cfg.PWM_MAXIMO - cfg.PWM_MINIMO) / cfg.PWM_MAXIMO
+assert real_pwm(nav.AVANCE) < 145 and real_pwm(nav.AVANCE_CAUTELA) < real_pwm(nav.AVANCE)
+assert motores._duty(1, 0.5) == int(cfg.PWM_MINIMO * 65535 / cfg.PWM_MAXIMO), 'bajo el minimo zumba'
+assert motores._duty(0, 1) == 0
+bien('velocidad: avance ~140 PWM, cautela menos, nunca bajo PWM_MINIMO')
+
+# Bateria: llena -> PWM mas bajo (misma velocidad); gastada o ADC roto -> sin escala.
+def duty_avance(v):
+    r.m.bateria(v); r.m.mover(nav.AVANCE, nav.AVANCE)
+    RELOJ[0] += cfg.FRENO_CAMBIO_MS; r.m.vigilar()  # pasa el freno de la parada anterior
+    return r.m.ruedas[0][2].duty, r.m.ruedas[1][2].duty
+d84, d74, d66, d0 = duty_avance(8.4), duty_avance(7.4), duty_avance(6.6), duty_avance(0.3)
+assert d84[0] < d74[0] == d66[0] == d0[0], (d84, d74, d66, d0)
+assert abs(d84[0] / d74[0] - 7.4 / 8.4) < 0.01
+d = duty_avance(7.4)[0]
+r.m.bateria(8.4); assert r.m.ruedas[0][2].duty < d, 'la escala no se aplico a la orden en marcha'
+bien('bateria: con 8.4 V el PWM baja a x0.88, con <= 7.4 V o ADC roto no')
+
+# Recta: con AJUSTE 1.0 las dos ruedas iguales; con AJUSTE_IZQUIERDA 0.9 la izquierda 10% menos.
+r.m.bateria(7.4); r.m.mover(nav.AVANCE, nav.AVANCE)
+assert r.m.ruedas[0][2].duty == r.m.ruedas[1][2].duty
+a, b, p, inv, _ = r.m.ruedas[0]; r.m.ruedas[0] = (a, b, p, inv, 0.9); r.m.mover(0, 0)
+RELOJ[0] += cfg.FRENO_CAMBIO_MS; r.m.mover(nav.AVANCE, nav.AVANCE)
+assert abs(r.m.ruedas[0][2].duty / r.m.ruedas[1][2].duty - 0.9) < 0.01
+r.m.ruedas[0] = (a, b, p, inv, 1.0); r.m.mover(0, 0); correr(100)
+bien('recta: AJUSTE_IZQUIERDA/DERECHA corrigen la desviacion')
 
 # Socket: el setblocking(True) de umqtt (= sin limite) pasa a ser "con limite", corto limpiando.
 class Crudo:
