@@ -1,7 +1,7 @@
 # robot.py (firmware_3): bucle principal. Telemetria, ordenes del dashboard y limpieza
 # aleatoria. main.py ya conecto (o no) el MQTT: aqui NUNCA se reconecta; quieto y sin
 # servidor, se reinicia la placa.
-import json, os, time, machine
+import json, os, time, machine, network
 from machine import Pin
 import configuracion as cfg
 from motores import Motores
@@ -12,12 +12,15 @@ REGISTRO = "registro.txt"  # sin USB, lo unico que queda: mpremote connect COM5 
 PREFIJO = "roomba/%s/" % cfg.ROBOT_ID
 SIN_SUELO_MS = 3000  # los dos sensores sin suelo: levantado
 REINICIO_SIN_SERVIDOR_MS = 15000
-# Tramos encendidos en un ciclo de 1800 ms (patrones del firmware de referencia). LISTO = fijo.
-LED = {
-    "ARRANQUE": ((0, 120), (260, 380)),
-    "ERROR_IR": ((0, 120), (260, 380), (520, 640)),
-    "PRECIPICIO": ((0, 100), (210, 310), (420, 520), (630, 730)),
-}
+WIFI = network.WLAN(network.STA_IF)
+# Maniobras del mapeo (apps/api/src/lidar/mapeo.ts), como firmware_beta: el backend ordena,
+# el robot mueve las ruedas un tiempo y devuelve las ternas medidas en roomba/{id}/barrido.
+GIROS = ("barrer", "calibrar_giro", "girar")  # sobre el eje
+RECTAS = ("avanzar", "calibrar_avance")
+MANIOBRA_MAXIMA_MS = 40000
+MUESTRAS_POR_LOTE = 20
+PARED_CALIBRACION_CM = 30  # recta: 2 ternas seguidas con la pared a esto -> fin
+PARED_LADO_CM = 12  # avanzar: un lado pegado -> fin
 
 
 def registrar(texto):
@@ -65,13 +68,15 @@ class Robot:
         self.s = Sensores()
         self.n = Navegacion()
         self.led = Pin(cfg.PIN_LED, Pin.OUT, value=0)
-        self.precipicio = False  # parado por borde: 4 destellos hasta la siguiente limpieza
         # Como la referencia: calibra al arrancar (465 ms, el WDT es de 5 s), asi el anticaidas,
         # el LED y la telemetria del suelo valen ya quieto. Se repite al empezar cada limpieza.
         self.error_ir = not self.m.calibrar()
         if self.error_ir:
             registrar("sensores de suelo inestables al arrancar")
         self.limpiando = False
+        self.man = None  # maniobra del mapeo en curso
+        self.barrido = self.lote = self.cerca = 0
+        self.muestras = []
         self.inicio = self.dur = self.t_decision = self.t_sensor = self.t_tele = self.t_latido = 0
         self.sin_suelo = self.sin_servidor = None
         if cliente:
@@ -89,7 +94,7 @@ class Robot:
 
     def latido(self):
         # El dashboard pinta el boton con esto; sin latido 6 s da la limpieza por parada.
-        self.pub("lidar", {"estado": "aleatoria" if self.limpiando else "inactivo",
+        self.pub("lidar", {"estado": self.man or ("aleatoria" if self.limpiando else "inactivo"),
                            "firmware": cfg.VERSION_FIRMWARE})
 
     def al_mensaje(self, topico, msg):
@@ -102,6 +107,58 @@ class Robot:
             self.empezar(o.get("minutos", 30))
         elif a == "parar":
             self.terminar("orden parar")
+        elif a in GIROS or a in RECTAS or a == "limpiar":
+            self.maniobra(a, o)
+
+    def maniobra(self, a, o):
+        try:
+            # Giros a media potencia como firmware_beta (el backend manda pwmGiro 140 -> 127).
+            pwm = max(0, min(cfg.PWM_MAXIMO // (2 if a in GIROS else 1), int(o.get("pwm", 150))))
+            por_defecto = 4000 if a in RECTAS else 600 if a == "girar" else 8000 if a in GIROS else MANIOBRA_MAXIMA_MS
+            ms = max(200, min(MANIOBRA_MAXIMA_MS, int(o.get("ms", por_defecto))))
+            sentido = 1 if o.get("sentido", 1) >= 0 else -1
+        except (TypeError, ValueError):
+            return
+        self.limpiando = False  # una orden del mapa manda sobre la limpieza aleatoria
+        self.man = a
+        self.inicio = self.t_decision = time.ticks_ms()
+        self.dur = ms
+        # Barrido nuevo: el backend usa (barrido, lote) para separar maniobras.
+        self.barrido += 1
+        self.lote = self.cerca = 0
+        self.muestras = []
+        self.sin_suelo = None
+        if a == "limpiar":
+            self.n.reiniciar()
+            self.m.mover(0, 0)  # navegar() decide en la primera terna
+        elif a in RECTAS:
+            self.m.mover(pwm, pwm)
+        else:
+            self.m.mover(pwm * sentido, -pwm * sentido)
+        self.latido()
+
+    def enviar_lote(self, fin=False):
+        if self.muestras or fin:
+            self.pub("barrido", {"barrido": self.barrido, "lote": self.lote, "modo": self.man,
+                                 "muestras": self.muestras, "fin": fin})
+            self.lote += 1
+            self.muestras = []
+
+    def paso_maniobra(self, ahora):
+        # Una terna completa. dt = el de su sensor del medio (la terna dura 3 pausas).
+        d = self.s.d
+        self.muestras.append([max(0, time.ticks_diff(ahora, self.inicio) - cfg.PAUSA_ENTRE_SENSORES_MS),
+                              d["izquierdo"], d["central"], d["derecho"]])
+        if len(self.muestras) >= MUESTRAS_POR_LOTE:
+            self.enviar_lote()
+        if self.man == "limpiar":
+            return self.navegar(ahora)
+        if self.man in RECTAS:
+            c = d["central"]
+            self.cerca = self.cerca + 1 if c is not None and c <= PARED_CALIBRACION_CM else 0
+            lados = [v for v in (d["izquierdo"], d["derecho"]) if v is not None]
+            if self.cerca >= 2 or (self.man == "avanzar" and lados and min(lados) <= PARED_LADO_CM):
+                self.terminar("pared")
 
     def empezar(self, minutos):
         try:
@@ -113,8 +170,8 @@ class Robot:
         if self.error_ir:
             registrar("sensores de suelo inestables: no limpio")
             return
-        self.precipicio = False
         self.n.reiniciar()
+        self.man = None
         self.limpiando = True
         self.inicio = self.t_decision = time.ticks_ms()
         self.dur = minutos * 60000
@@ -124,6 +181,10 @@ class Robot:
 
     def terminar(self, motivo):
         self.m.mover(0, 0)
+        if self.man:
+            self.enviar_lote(fin=True)  # el backend cierra el barrido con esto
+            self.man = None
+            self.latido()
         if self.limpiando:
             self.limpiando = False
             registrar("fin: " + motivo)
@@ -139,48 +200,52 @@ class Robot:
             if self.sin_suelo is None:
                 self.sin_suelo = ahora
             if time.ticks_diff(ahora, self.sin_suelo) > SIN_SUELO_MS:
-                self.precipicio = True
                 return self.terminar("levantado")
         else:
             self.sin_suelo = None
         r = self.n.decidir(self.s.d, dt, hi, hd)
         if r is None:
-            self.precipicio = True
             return self.terminar("no sale del borde")
         self.m.mover(r[0], r[1])
 
-    def estado_led(self):
-        if self.error_ir:
-            return "ERROR_IR"
-        if self.precipicio or self.m.hueco[0] or self.m.hueco[1] or (self.limpiando and self.n.en_borde):
-            return "PRECIPICIO"
-        return "LISTO" if self.limpiando else "ARRANQUE"
-
     def actualizar_led(self, ahora):
-        # Sin sleep: solo mira el reloj (el bucle no puede bloquearse por el LED).
-        e = self.estado_led()
-        t = ahora % 1800
-        self.led.value(1 if e == "LISTO" or any(a <= t < b for a, b in LED.get(e, ())) else 0)
+        # Fijo = en linea transmitiendo. Parpadeo = sin servidor: reconecta reiniciando (vuelta).
+        self.led.value(1 if self.c else (ahora // 250) % 2)
 
     def vuelta(self):
         if self.wdt:
             self.wdt.feed()
+        if self.c and not WIFI.isconnected():
+            registrar("wifi perdido")
+            self.c = None
         if self.c:
             try:
                 if self.red:
-                    self.red.t = cfg.TIMEOUT_RED_LIMPIANDO_S if self.limpiando else cfg.TIMEOUT_RED_QUIETO_S
+                    self.red.t = cfg.TIMEOUT_RED_LIMPIANDO_S if self.limpiando or self.man else cfg.TIMEOUT_RED_QUIETO_S
                 self.c.check_msg()
             except Exception as e:
                 registrar("mqtt caido: %s" % e)
                 self.c = None
         self.m.vigilar()
         ahora = time.ticks_ms()
+        if self.man:
+            # La maniobra la dirige el backend: sin el, no sigue. Giro/recta con hueco delante
+            # no va a acabar bien: se cierra ya (limpiar sabe escapar sola, ver navegar).
+            if not self.c:
+                self.terminar("sin servidor")
+            elif time.ticks_diff(ahora, self.inicio) >= self.dur:
+                self.terminar("tiempo cumplido")
+            elif self.man != "limpiar" and (self.m.hueco[0] or self.m.hueco[1]):
+                self.terminar("hueco")
         if time.ticks_diff(ahora, self.t_sensor) >= cfg.PAUSA_ENTRE_SENSORES_MS:
             self.t_sensor = ahora
             self.s.medir_uno()
             self.m.vigilar()
-            if self.limpiando and self.s.i == 0:  # terna completa
-                self.navegar(ahora)
+            if self.s.i == 0:  # terna completa
+                if self.limpiando:
+                    self.navegar(ahora)
+                elif self.man:
+                    self.paso_maniobra(ahora)
         if time.ticks_diff(ahora, self.t_tele) >= cfg.INTERVALO_MQTT_MS:
             self.t_tele = ahora
             v, p = self.s.bateria()
@@ -195,7 +260,7 @@ class Robot:
                 "suelo": {"izquierdo": self.m.hueco[0], "derecho": self.m.hueco[1]},
             })
         self.actualizar_led(ahora)
-        if self.limpiando and time.ticks_diff(ahora, self.t_latido) >= 2000:
+        if (self.limpiando or self.man) and time.ticks_diff(ahora, self.t_latido) >= 2000:
             self.t_latido = ahora
             self.latido()
         if self.c or self.limpiando:  # limpiando sigue sola aunque no haya servidor

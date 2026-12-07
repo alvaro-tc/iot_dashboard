@@ -6,6 +6,7 @@ import configuracion as cfg
 # Cualquier cuelgue (TLS, publish) reinicia la placa. Arranque: WiFi <=10 s + TLS ~3 s.
 wdt = machine.WDT(timeout=30000)
 cliente = None
+led = machine.Pin(cfg.PIN_LED, machine.Pin.OUT, value=0)  # parpadea mientras conecta
 try:
     w = network.WLAN(network.STA_IF)
     w.active(True)
@@ -16,7 +17,8 @@ try:
         while not w.isconnected():
             if time.ticks_diff(time.ticks_ms(), t) > 10000:
                 raise OSError("wifi")
-            time.sleep_ms(100)
+            led.value((time.ticks_ms() // 250) % 2)
+            time.sleep_ms(50)
     gc.collect()
     import socket as _so
     import umqtt.simple

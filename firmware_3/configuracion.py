@@ -14,7 +14,7 @@ ROBOT_ID = "roomba-8h605el4"
 MQTT_CLAVE = "vG_uv8qzb0A8M4EVJWqZj_snUfqvenxG"
 
 # Version que el robot anuncia al conectar (max 32 caracteres).
-VERSION_FIRMWARE = "1.3.1-f3"
+VERSION_FIRMWARE = "1.3.4-f3"
 
 # ---------- TB6612FNG ----------
 # Rueda izquierda: PWMA, AIN1, AIN2
@@ -60,8 +60,7 @@ SENSORES_SUELO = (
 )
 
 # ---------- LED de estado ----------
-# Fijo = limpiando; 2 destellos = quieto esperando orden; 3 = sensores de suelo inestables
-# (no limpia); 4 = borde/hueco visto (o parado por borde hasta la siguiente limpieza).
+# Fijo = en linea y transmitiendo; parpadeo (4 Hz) = sin WiFi/servidor, reconectando.
 PIN_LED = 33
 
 # Nivel de DO sin suelo hasta la calibracion (al empezar la limpieza se aprende el real).
@@ -73,8 +72,17 @@ SUELO_LECTURAS = 2
 # ---------- Bateria ----------
 PIN_BATERIA_ADC = 34
 
-# voltaje_bateria / voltaje_pin. Calibrado el 2026-10-12 (divisor ~100k/30k).
+# voltaje_bateria / voltaje_pin. Calibrado el 2026-10-12 (divisor ~100k/30k) y confirmado el
+# 2026-12-07: 1.73 V en el pin = ~7.6 V. Si la web marca ~1 V, el pin ha perdido la pila
+# (contacto flojo en D34), no es el factor. Para rehacerlo con un voltimetro:
+#   mpremote connect COM5 exec "from sensores import Sensores; Sensores().calibrar_divisor(<V voltimetro>)"
 FACTOR_DIVISOR = 4.4
+
+# BATERIA SIMULADA: con un numero, el robot NO lee la pila y publica este porcentaje, que
+# baja 1% cada BATERIA_SIMULADA_MIN minutos desde el arranque (cada reinicio vuelve a empezar).
+# None = lectura real del pin D34.
+BATERIA_SIMULADA_PCT = 30
+BATERIA_SIMULADA_MIN = 3
 
 # Muestras de la ADC promediadas por lectura (ruido del ADC + PWM).
 MUESTRAS_BATERIA = 16

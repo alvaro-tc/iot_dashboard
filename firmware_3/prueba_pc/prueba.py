@@ -32,6 +32,7 @@ def distancias(izq=100, cen=100, der=100):
     machine.ECO.update({ECHO['izquierdo']: izq, ECHO['central']: cen, ECHO['derecho']: der})
 
 c = simple.MQTTClient()
+network.WLAN.ok = True  # main.py ya conecto
 r = robot.Robot(c)
 def orden(d): r.al_mensaje(b'comando', json.dumps(d).encode())
 def correr(ms):
@@ -130,7 +131,7 @@ bien('calibracion: da igual activo a 0 o a 1; senal inestable -> no arranca')
 orden({'accion': 'aleatoria', 'minutos': 'mucho'}); assert r.dur == 30 * 60000
 correr(300); orden({'accion': 'parar'}); assert not r.limpiando and ruedas() == (0, 0)
 bien('"parar" para; minutos basura -> 30')
-for m in ({'accion': 'avanzar', 'ms': 3000}, {'accion': 'lidar'}, {'minutos': 5}, [1, 2], 7):
+for m in ({'accion': 'calibrar_pared'}, {'accion': 'lidar'}, {'accion': 'avanzar', 'ms': 'x'}, {'minutos': 5}, [1, 2], 7):
     r.al_mensaje(b'comando', json.dumps(m).encode())
 r.al_mensaje(b'comando', b'\xff{no json')
 correr(500); assert not r.limpiando and ruedas() == (0, 0)
@@ -211,6 +212,37 @@ assert dict(cfg.SENSORES_SUELO) == {'izquierdo': 35, 'derecho': 36}
 assert PI == 35 and PD == 36
 bien('pines de suelo = referencia (izq 35, der 36)')
 
+# Maniobras del mapeo (reconocer habitacion, calibraciones): ordenes de apps/api/src/lidar/mapeo.ts.
+suelo(SUELO, SUELO); distancias(); orden({'accion': 'parar'}); correr(200)
+n0 = len(c.publicados)
+orden({'accion': 'barrer', 'pwm': 140, 'ms': 2000, 'sentido': 1})
+assert r.man == 'barrer' and ruedas() == (127, -127), ruedas()
+assert publicados('lidar')[-1]['estado'] == 'barrer'
+correr(2100)
+assert r.man is None and ruedas() == (0, 0)
+lotes = [json.loads(m) for t, m, _ in c.publicados[n0:] if t.endswith(b'barrido')]
+assert lotes[-1]['fin'] and all(l['modo'] == 'barrer' for l in lotes)
+assert [l['lote'] for l in lotes] == list(range(len(lotes)))
+ms = [x for l in lotes for x in l['muestras']]
+assert len(ms) >= 8 and all(len(x) == 4 and 0 <= x[0] <= 2000 for x in ms), ms
+assert publicados('lidar')[-1]['estado'] == 'inactivo'
+orden({'accion': 'girar', 'pwm': 100, 'sentido': -1, 'ms': 600}); assert ruedas() == (-100, 100)
+correr(700); assert r.man is None
+orden({'accion': 'avanzar', 'pwm': 180, 'ms': 5000}); assert ruedas() == (180, 180)
+distancias(100, 20, 100); correr(1000)
+assert r.man is None and ruedas() == (0, 0) and publicados('barrido')[-1]['fin'], 'pared delante: fin'
+distancias(); orden({'accion': 'calibrar_giro', 'ms': 5000}); correr(100); suelo(HUECO, SUELO); correr(100)
+assert r.man is None, 'hueco: fin del giro'
+suelo(SUELO, SUELO); correr(200)
+orden({'accion': 'limpiar', 'pwm': 180, 'ms': 2000}); correr(400)
+assert r.man == 'limpiar' and ruedas() == (A, A), ruedas()
+correr(2000); assert r.man is None and ruedas() == (0, 0)
+orden({'accion': 'barrer', 'ms': 5000}); r.c = None; correr(20); r.c = c
+assert r.man is None and ruedas() == (0, 0), 'sin servidor: la maniobra para'
+orden({'accion': 'aleatoria'}); correr(20); orden({'accion': 'avanzar', 'ms': 1000})
+assert not r.limpiando and r.man == 'avanzar'; orden({'accion': 'parar'}); correr(200)
+bien('maniobras del mapeo: barrer/girar/avanzar/limpiar/calibrar, lotes en barrido, paran solas')
+
 # LED (GPIO33): muestreado a lo largo de un ciclo de 1800 ms, cuenta los destellos.
 LED_PIN = machine.PINES[cfg.PIN_LED]
 def destellos():
@@ -221,23 +253,16 @@ def destellos():
         r.vuelta(); vals.append(LED_PIN.v); RELOJ[0] += 5
     if all(vals[1:]): return 'fijo'
     return sum(1 for a, b in zip(vals, vals[1:]) if a == 0 and b == 1)
-suelo(SUELO, SUELO); distancias(); orden({'accion': 'parar'}); r.precipicio = False
-assert destellos() == 2, 'quieto: 2 destellos'
+suelo(SUELO, SUELO); distancias(); orden({'accion': 'parar'})
+assert r.c and destellos() == 'fijo', 'en linea quieto: fijo'
 orden({'accion': 'aleatoria', 'minutos': 5}); correr(200)
-assert destellos() == 'fijo', 'limpiando: fijo'
+assert destellos() == 'fijo', 'en linea limpiando: fijo'
 orden({'accion': 'parar'})
-suelo(HUECO, HUECO); r.m.vigilar(); r.m.vigilar()
-assert destellos() == 4, 'hueco (robot levantado quieto): 4'
-suelo(SUELO, SUELO); correr(20); assert destellos() == 2
-orden({'accion': 'aleatoria', 'minutos': 5}); correr(400); suelo(HUECO, HUECO)
-correr(robot.SIN_SUELO_MS + 500); suelo(SUELO, SUELO); correr(20)
-assert not r.limpiando and destellos() == 4, 'parado por borde: 4 hasta la siguiente limpieza'
-orden({'accion': 'aleatoria', 'minutos': 5}); correr(200); assert destellos() == 'fijo'
-orden({'accion': 'parar'})
-real = r.m.suelo[0]; r.m.suelo[0] = Baila(); orden({'accion': 'aleatoria'}); r.m.suelo[0] = real
-assert not r.limpiando and destellos() == 3, 'calibracion inestable: 3'
-orden({'accion': 'aleatoria'}); correr(20); assert destellos() == 'fijo'; orden({'accion': 'parar'})
-bien('LED: quieto 2, limpiando fijo, hueco/borde 4, suelo inestable 3')
+c = r.c; network.WLAN.ok = False
+d = destellos(); assert r.c is None and d == 4, 'sin wifi: parpadeo 250 ms (%r)' % d
+r.c = c; network.WLAN.ok = True; r.sin_servidor = None
+assert destellos() == 'fijo'
+bien('LED: fijo en linea, parpadeo sin wifi')
 
 # Sin bloqueos: limpiando, NINGUNA vuelta duerme (solo calibrar al empezar). Con el reloj
 # virtual cualquier sleep_ms se veria aqui.
@@ -270,6 +295,18 @@ assert abs(d84[0] / d74[0] - 7.4 / 8.4) < 0.01
 d = duty_avance(7.4)[0]
 r.m.bateria(8.4); assert r.m.ruedas[0][2].duty < d, 'la escala no se aplico a la orden en marcha'
 bien('bateria: con 8.4 V el PWM baja a x0.88, con <= 7.4 V o ADC roto no')
+
+# Bateria simulada: BATERIA_SIMULADA_PCT al arrancar, -1% cada BATERIA_SIMULADA_MIN, nunca < 0.
+antes, RELOJ[0] = RELOJ[0], 0
+cfg.BATERIA_SIMULADA_PCT, cfg.BATERIA_SIMULADA_MIN = 30, 3
+assert r.s.bateria() == (7.14, 30)
+RELOJ[0] = 3 * 60000 - 1; assert r.s.bateria()[1] == 30
+RELOJ[0] = 3 * 60000; assert r.s.bateria()[1] == 29
+RELOJ[0] = 30 * 3 * 60000; assert r.s.bateria() == (6.6, 0)
+RELOJ[0] = 99 * 3 * 60000; assert r.s.bateria()[1] == 0
+cfg.BATERIA_SIMULADA_PCT = None; assert r.s.bateria()[0] > 7  # real: el ADC falso del PC
+RELOJ[0] = antes
+bien('bateria simulada: 30% y -1% cada 3 min hasta 0; None = lectura real')
 
 # Recta: con AJUSTE 1.0 las dos ruedas iguales; con AJUSTE_IZQUIERDA 0.9 la izquierda 10% menos.
 r.m.bateria(7.4); r.m.mover(nav.AVANCE, nav.AVANCE)
@@ -305,7 +342,7 @@ bien('sin servidor: limpiando sigue; quieto -> machine.reset() a los 15 s')
 
 # main.py de verdad: orden de arranque, LWT, estado retenido, suscripcion, WDT y bucle.
 def arrancar(ms):
-    simple.ULTIMO[:] = []; machine.FEEDS[0] = 0
+    simple.ULTIMO[:] = []; machine.FEEDS[0] = 0; network.WLAN.ok = False  # reinicio = radio apagada
     FIN[0] = RELOJ[0] + ms
     try:
         exec(compile(open(os.path.join(F3, 'main.py'), encoding='utf-8').read(), 'main.py', 'exec'), {'__name__': '__main__'})
