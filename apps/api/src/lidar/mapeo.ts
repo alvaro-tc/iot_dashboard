@@ -462,7 +462,31 @@ async function cerrarBarrido(s: Sesion, muestras: MuestraBarrido[]): Promise<voi
     if (segundo.error < encaje.error) encaje = segundo;
   }
 
-  if (!Number.isFinite(encaje.error) || encaje.error > RESIDUO_MAXIMO_CM) {
+  const cuadra = Number.isFinite(encaje.error) && encaje.error <= RESIDUO_MAXIMO_CM;
+  if (!cuadra && s.modo === 'reconociendo') {
+    // Reconociendo, las paredes NO mandan: si el tamaño que dio el usuario no coincide con lo
+    // medido, el barrido entra igual, colocado con la odometría (la semilla), y se sigue.
+    // ponytail: mapa algo menos exacto sin encaje; volver a rechazar si ensucia demasiado.
+    s.residuoCm = Number.isFinite(encaje.error) ? Math.round(encaje.error * 10) / 10 : null;
+    s.pose = ponerDentro(s.sala, s.pose);
+    integrarBarrido(s.rejilla, puntosDeBarrido(muestras, s.pose, omega, geometria));
+    s.barridos++;
+    s.campo = campoDeCercania(s.rejilla);
+    s.obstaculos = detectarObstaculos(s.rejilla, paredes);
+    s.cobertura = Math.round(coberturaDe(s.rejilla, s.sala.vertices) * 1000) / 1000;
+    await guardarMapa({
+      salaId: s.sala.id,
+      rejilla: s.rejilla,
+      obstaculos: s.obstaculos,
+      barridos: s.barridos,
+      cobertura: s.cobertura,
+    });
+    s.aviso = 'Las medidas no coinciden con el tamaño de la habitación; el barrido se ha añadido igualmente.';
+    emitir(s, true);
+    await siguientePasoReconocimiento(s, muestras);
+    return;
+  }
+  if (!cuadra) {
     // Un barrido que no cuadra con la habitación NO entra en el mapa: lo que sea que midió
     // (el robot en otro cuarto, la calibración mal, la puerta abierta a un pasillo) ensuciaría
     // la rejilla con obstáculos inventados.
