@@ -1174,7 +1174,10 @@ export function detectarObstaculos(
   paredes: Segmento[],
   opciones: { margenParedCm?: number; celdasMinimas?: number } = {},
 ): Obstaculo[] {
-  const margen = opciones.margenParedCm ?? 12;
+  // 18 y no 12: contra una pared oblicua el cono del HC-SR04 devuelve el punto más cercano y
+  // aquí se coloca en el eje, 8-13 cm más adentro que la pared. Con 12, esas franjas salían como
+  // "objeto alargado" paralelo a la pared (visto en el robot real en una sala de 140x140).
+  const margen = opciones.margenParedCm ?? 18;
   const minimas = opciones.celdasMinimas ?? 3;
   const ocupada = new Uint8Array(r.cols * r.filas);
   for (let cy = 0; cy < r.filas; cy++) {

@@ -42,10 +42,12 @@ AJUSTE_DERECHA = 1.0
 
 # ---------- HC-SR04 ----------
 # (nombre, TRIG, ECHO)
+# Izquierdo/derecho = lado del ROBOT mirando hacia donde avanza. Estaban cruzados (2026-12-07):
+# el mapa salia en espejo y un objeto aparecia en 3 sitios. Comprobar tapando un sensor.
 SENSORES = (
-    ("izquierdo", 19, 21),
+    ("izquierdo", 22, 23),
     ("central", 5, 18),
-    ("derecho", 22, 23),
+    ("derecho", 19, 21),
 )
 
 # ---------- TCRT5000 (anticaidas, los dos delante) ----------

@@ -452,6 +452,20 @@ async function cerrarBarrido(s: Sesion, muestras: MuestraBarrido[]): Promise<voi
   // El sentido del giro lo fija la orden (`sentido: 1` = horario en pantalla).
   const omega = calibracion.gradosPorSegundo;
   const puntos = puntosDeBarrido(muestras, s.pose, omega, geometria);
+  // El barrido crudo al registro (journalctl -u iot-api | grep "barrido crudo"): ~1.5 kB por
+  // barrido, y es lo único que permite reproducir en el PC un mapa que salió mal. La telemetría
+  // guardada va a 2 Hz y no basta.
+  console.log(
+    `[lidar] barrido crudo ${JSON.stringify({
+      robot: s.dispositivoId,
+      sala: s.sala.id,
+      n: s.barridos,
+      semilla: s.pose,
+      inicio: s.inicio,
+      omega,
+      m: muestras.map((x) => [x.dt, x.izquierdo, x.central, x.derecho]),
+    })}`,
+  );
 
   // Primer barrido de la sesión: no se sabe la orientación, así que búsqueda global acotada al
   // punto de partida. Los siguientes llegan con la semilla de la odometría y se encajan contra
