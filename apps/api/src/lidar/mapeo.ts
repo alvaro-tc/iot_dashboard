@@ -210,6 +210,16 @@ const msDeAvance = (s: Sesion, cm: number) =>
 
 const msDeBarrido = (s: Sesion) => msDeGiro(s, 360 * VUELTAS_POR_BARRIDO) + MARGEN_MANIOBRA_MS;
 
+/**
+ * Hacia dónde mira el robot al ACABAR un barrido. La pose del encaje es la del principio, y el
+ * barrido gira 1.15 vueltas más el margen: unos 440°, o sea ~80° más de donde empezó. Sin
+ * esto el giro siguiente salía 80° corto y el robot iba a otro sitio del que creía el backend;
+ * en una sala cuadrada el encaje se quedaba con la pose simétrica (90° girada) y el objeto
+ * visto desde ahí borraba el de verdad (visto en el robot real, 140x140, 2026-12-07).
+ */
+const thAlAcabarBarrido = (s: Sesion) =>
+  s.pose.th + (s.ajustes.calibracion.gradosPorSegundo * msDeBarrido(s)) / 1000;
+
 // ---------------------------------------------------------------------------
 // Emisión al navegador
 // ---------------------------------------------------------------------------
@@ -578,7 +588,10 @@ async function cerrarBarrido(s: Sesion, muestras: MuestraBarrido[]): Promise<voi
   emitir(s, true);
 
   if (s.modo === 'reconociendo') await siguientePasoReconocimiento(s, muestras);
-  else if (s.modo === 'limpiando') seguirLimpiando(s);
+  else if (s.modo === 'limpiando') {
+    s.pose = { ...s.pose, th: thAlAcabarBarrido(s) }; // la odometría sigue desde donde mira
+    seguirLimpiando(s);
+  }
 }
 
 /**
@@ -617,7 +630,7 @@ async function siguientePasoReconocimiento(s: Sesion, muestras: MuestraBarrido[]
     sentido: giroDeg >= 0 ? 1 : -1,
   });
   // La odometría se adelanta con lo que se acaba de ordenar: es la semilla del próximo encaje.
-  s.pose = { ...s.pose, th: s.pose.th + giroDeg };
+  s.pose = { ...s.pose, th: thAlAcabarBarrido(s) + giroDeg };
 
   luego(s, msGiro + 400, () => {
     ordenar(s.dispositivoId, { accion: 'avanzar', pwm: s.ajustes.calibracion.pwmAvance, ms: msAvance });
@@ -650,10 +663,13 @@ function direccionMasDespejada(s: Sesion, muestras: MuestraBarrido[]): { giroDeg
   const SECTORES = 16;
   const minimos = new Array<number>(SECTORES).fill(Infinity);
   const puntos = puntosDeBarrido(muestras, s.pose, s.ajustes.calibracion.gradosPorSegundo, s.ajustes.geometria);
+  // Los puntos salen de la pose del PRINCIPIO del barrido; las direcciones se cuentan desde
+  // donde mira el robot ahora, al acabarlo.
+  const thFin = thAlAcabarBarrido(s);
 
   for (const p of puntos) {
     if (p.d === null) continue;
-    const rel = ((((p.dir - s.pose.th) % 360) + 360) % 360) / (360 / SECTORES);
+    const rel = ((((p.dir - thFin) % 360) + 360) % 360) / (360 / SECTORES);
     const i = Math.floor(rel) % SECTORES;
     minimos[i] = Math.min(minimos[i], p.d);
   }
@@ -680,7 +696,7 @@ function direccionMasDespejada(s: Sesion, muestras: MuestraBarrido[]): { giroDeg
     : Math.min(SALTO_CM, mejorHueco - radio - 40);
 
   // Y que el destino siga dentro de la habitación (con la puerta contada como pared).
-  const a = ((s.pose.th + giroDeg) * Math.PI) / 180;
+  const a = ((thFin + giroDeg) * Math.PI) / 180;
   const destino = { x: s.pose.x + avanceCm * Math.cos(a), y: s.pose.y + avanceCm * Math.sin(a) };
   if (!dentroDelPoligono(destino.x, destino.y, s.sala.vertices)) return null;
 
