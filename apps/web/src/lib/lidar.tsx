@@ -5,7 +5,7 @@
 // se pinta el menú, no existe la ruta y no se pide nada a la API; y aunque alguien escribiera
 // la URL a mano, el backend responde 404 y el servidor no manda los eventos. O sea: el cliente
 // no puede enterarse de que la función existe, que es lo que se pidió.
-import { useCallback, useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   GEOMETRIA_POR_DEFECTO,
@@ -154,6 +154,14 @@ export function useLidar() {
   }, [lidar?.rejilla?.datos, lidar?.rejilla?.cols, lidar?.rejilla?.filas, lidar?.rejilla?.res]);
 
   const modo = lidar?.modo ?? 'inactivo';
+
+  // Al acabar un reconocimiento (o una calibración) el mapa y los ajustes guardados han
+  // cambiado: sin esto la lista de salas seguía diciendo "no está mapeada" hasta recargar.
+  const modoAnterior = useRef(modo);
+  useEffect(() => {
+    if (modoAnterior.current !== 'inactivo' && modo === 'inactivo') refrescar();
+    modoAnterior.current = modo;
+  }, [modo, refrescar]);
 
   return {
     habilitado,

@@ -70,8 +70,6 @@ const VUELTAS_POR_BARRIDO = 1.15;
 const MARGEN_MANIOBRA_MS = 600;
 /** Barridos como mucho en un reconocimiento, y cobertura con la que se da por bueno. */
 const BARRIDOS_MAXIMOS = 6;
-/** En una sala pequeña cada barrido ve poco nuevo (el chasis tapa mucho): se permiten más. */
-const BARRIDOS_MAXIMOS_SALA_PEQUENA = 10;
 const COBERTURA_OBJETIVO = 0.82;
 /** Cuánto se intenta avanzar entre dos barridos para ver lo que tapaban los muebles. */
 const SALTO_CM = 80;
@@ -95,9 +93,12 @@ const MUESTRAS_MINIMAS_BARRIDO = 5;
 const LADO_SALA_PEQUENA_CM = 150;
 /** En sala pequeña, un haz más largo que esto no borra lo ya ocupado (ver integrarMedida). */
 const ALCANCE_BORRADO_SALA_PEQUENA_CM = 50;
-/** Distancia que se deja con lo que haya delante al avanzar en una sala pequeña. */
-const MARGEN_SALA_PEQUENA_CM = 8;
-/** Barridos mínimos en una sala pequeña antes de darla por cubierta. */
+/**
+ * Barridos de una sala pequeña, todos desde el punto de inicio. Sin moverse: en una sala casi
+ * cuadrada las paredes se ven igual desde 4 poses simétricas, y tras girar y avanzar el encaje
+ * caía en la equivocada una de cada pocas veces (robot real, 140x140): el objeto visto desde
+ * allí borraba el de verdad. Desde el sitio, ~85% de cobertura y el objeto se ve de cerca.
+ */
 const BARRIDOS_SALA_PEQUENA = 3;
 /** Residuo a partir del cual se vuelve a buscar alrededor de lo encontrado. */
 const RESIDUO_PARA_RECUPERAR_CM = 8;
@@ -604,12 +605,16 @@ async function cerrarBarrido(s: Sesion, muestras: MuestraBarrido[]): Promise<voi
  */
 async function siguientePasoReconocimiento(s: Sesion, muestras: MuestraBarrido[]): Promise<void> {
   if (!s.sala) return;
-  // En una sala pequeña el primer barrido ya la cubre: se piden unos cuantos más igualmente,
-  // moviéndose entre ellos, para ver el objeto desde varios lados.
-  const coberturaBasta =
-    s.cobertura >= COBERTURA_OBJETIVO && (!esPequena(s) || s.barridos >= BARRIDOS_SALA_PEQUENA);
-  const maximos = esPequena(s) ? BARRIDOS_MAXIMOS_SALA_PEQUENA : BARRIDOS_MAXIMOS;
-  if (s.barridos >= maximos || coberturaBasta) {
+  if (esPequena(s)) {
+    // Otro barrido desde el mismo sitio (ver BARRIDOS_SALA_PEQUENA): el robot acaba donde empezó.
+    if (s.barridos >= BARRIDOS_SALA_PEQUENA) return terminarReconocimiento(s);
+    s.pose = { ...s.pose, th: thAlAcabarBarrido(s) };
+    luego(s, 400, () =>
+      ordenar(s.dispositivoId, { accion: 'barrer', pwm: s.ajustes.calibracion.pwmGiro, ms: msDeBarrido(s), sentido: 1 }),
+    );
+    return;
+  }
+  if (s.barridos >= BARRIDOS_MAXIMOS || s.cobertura >= COBERTURA_OBJETIVO) {
     await terminarReconocimiento(s);
     return;
   }
@@ -686,29 +691,24 @@ function direccionMasDespejada(s: Sesion, muestras: MuestraBarrido[]): { giroDeg
       mejor = i;
     }
   }
-  // Sala pequeña (demo en caja): la distancia medida ya es desde el borde del chasis, así que
-  // basta un margen corto; con los márgenes de una casa el robot no se movería nunca.
-  const pequena = esPequena(s);
   const radio = s.ajustes.geometria.radioChasisCm;
   // Sin sitio para moverse con seguridad, no se mueve: mejor un mapa de un punto que un golpe.
-  if (mejor < 0 || mejorHueco < (pequena ? MARGEN_SALA_PEQUENA_CM + 5 : radio + 60)) return null;
+  if (mejor < 0 || mejorHueco < radio + 60) return null;
 
   const giroDeg = difAngular(mejor * (360 / SECTORES), 0);
-  const avanceCm = pequena
-    ? Math.min(SALTO_CM, mejorHueco - MARGEN_SALA_PEQUENA_CM)
-    : Math.min(SALTO_CM, mejorHueco - radio - 40);
+  const avanceCm = Math.min(SALTO_CM, mejorHueco - radio - 40);
 
   // Y que el destino siga dentro de la habitación (con la puerta contada como pared).
   const a = ((thFin + giroDeg) * Math.PI) / 180;
   const destino = { x: s.pose.x + avanceCm * Math.cos(a), y: s.pose.y + avanceCm * Math.sin(a) };
   if (!dentroDelPoligono(destino.x, destino.y, s.sala.vertices)) return null;
 
-  return { giroDeg, avanceCm: pequena ? avanceCm : Math.max(30, avanceCm) };
+  return { giroDeg, avanceCm: Math.max(30, avanceCm) };
 }
 
 const alcanceBorrado = (s: Sesion) => (esPequena(s) ? ALCANCE_BORRADO_SALA_PEQUENA_CM : Infinity);
 
-/** Sala de demo (p. ej. una caja de 70×70): márgenes cortos y más de un barrido. */
+/** Sala de demo (p. ej. una caja de 70×70 o 140×140): barridos desde el sitio, sin moverse. */
 function esPequena(s: Sesion): boolean {
   if (!s.sala) return false;
   const c = caja(s.sala.vertices);
