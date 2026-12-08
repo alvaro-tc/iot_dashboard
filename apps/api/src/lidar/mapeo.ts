@@ -26,6 +26,7 @@ import {
   difAngular,
   encajarBarrido,
   encajarGlobal,
+  PESOS,
   integrarBarrido,
   marcarHuella,
   masCercanoEnSegmento,
@@ -92,6 +93,8 @@ const FALLOS_PARA_RENDIRSE = 2;
 const MUESTRAS_MINIMAS_BARRIDO = 5;
 /** Por debajo de este lado (cm) la sala es una caja de demo: ver `esPequena`. */
 const LADO_SALA_PEQUENA_CM = 150;
+/** En sala pequeña, un haz más largo que esto no borra lo ya ocupado (ver integrarMedida). */
+const ALCANCE_BORRADO_SALA_PEQUENA_CM = 50;
 /** Distancia que se deja con lo que haya delante al avanzar en una sala pequeña. */
 const MARGEN_SALA_PEQUENA_CM = 8;
 /** Barridos mínimos en una sala pequeña antes de darla por cubierta. */
@@ -516,7 +519,7 @@ async function cerrarBarrido(s: Sesion, muestras: MuestraBarrido[]): Promise<voi
     // ponytail: mapa algo menos exacto sin encaje; volver a rechazar si ensucia demasiado.
     s.residuoCm = Number.isFinite(encaje.error) ? Math.round(encaje.error * 10) / 10 : null;
     s.pose = ponerDentro(s.sala, s.pose);
-    integrarBarrido(s.rejilla, puntosDeBarrido(muestras, s.pose, omega, geometria));
+    integrarBarrido(s.rejilla, puntosDeBarrido(muestras, s.pose, omega, geometria), PESOS, alcanceBorrado(s));
     marcarHuella(s.rejilla, s.pose, geometria.radioChasisCm);
     s.barridos++;
     s.campo = campoDeCercania(s.rejilla);
@@ -563,7 +566,7 @@ async function cerrarBarrido(s: Sesion, muestras: MuestraBarrido[]): Promise<voi
 
   // Los puntos se vuelven a generar con la pose ya corregida: integrar con la semilla metería
   // todo el error del encaje en el mapa.
-  integrarBarrido(s.rejilla, puntosDeBarrido(muestras, s.pose, omega, geometria));
+  integrarBarrido(s.rejilla, puntosDeBarrido(muestras, s.pose, omega, geometria), PESOS, alcanceBorrado(s));
   // Donde está el robot hay suelo libre: el sonar no ve debajo del chasis.
   marcarHuella(s.rejilla, s.pose, geometria.radioChasisCm);
   s.barridos++;
@@ -702,6 +705,8 @@ function direccionMasDespejada(s: Sesion, muestras: MuestraBarrido[]): { giroDeg
 
   return { giroDeg, avanceCm: pequena ? avanceCm : Math.max(30, avanceCm) };
 }
+
+const alcanceBorrado = (s: Sesion) => (esPequena(s) ? ALCANCE_BORRADO_SALA_PEQUENA_CM : Infinity);
 
 /** Sala de demo (p. ej. una caja de 70×70): márgenes cortos y más de un barrido. */
 function esPequena(s: Sesion): boolean {

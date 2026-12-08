@@ -1076,7 +1076,13 @@ export const PESOS: PesosSonar = PESOS_ENTRENADOS.mejora >= 2 ? PESOS_ENTRENADOS
  * celdas sin tocar a distancias largas (el abanico se abre más rápido que la celda) y el mapa
  * sale rayado.
  */
-export function integrarMedida(r: Rejilla, p: PuntoMedido, pesos: PesosSonar = PESOS): void {
+export function integrarMedida(
+  r: Rejilla,
+  p: PuntoMedido,
+  pesos: PesosSonar = PESOS,
+  /** Más allá, el "libre" no borra lo ya ocupado. Solo salas pequeñas: en una grande son los haces lejanos los que limpian los fantasmas del sonar. */
+  alcanceBorradoCm = Infinity,
+): void {
   const alcance = p.d ?? SIN_ECO_FIABLE_CM;
   const limite = alcance + (p.d === null ? 0 : TOLERANCIA_CM);
   // Caja de celdas que puede tocar el cono.
@@ -1108,7 +1114,12 @@ export function integrarMedida(r: Rejilla, p: PuntoMedido, pesos: PesosSonar = P
       }
       if (rango < p.d - TOLERANCIA_CM) {
         const w = pesos.libreBase - pesos.librePorDistancia * fDist - pesos.librePorAngulo * fAng;
-        if (w > 0) sumar(r, cx, cy, -w);
+        // De lejos el HC-SR04 no ve algo pequeño (un objeto de 20 cm a 70 cm: el eco lo da la
+        // pared de detrás), así que un haz lejano no borra lo que ya está confirmado ocupado. Uno
+        // cercano sí: ahí lo habría visto. Sin esto, el objeto visto de cerca en el primer barrido
+        // desaparecía en el segundo (robot real, sala de 140x140, 2026-12-07).
+        const ciego = rango > alcanceBorradoCm && logOdds(r, cx, cy) >= UMBRAL_OCUPADO;
+        if (w > 0 && !ciego) sumar(r, cx, cy, -w);
       } else if (rango <= p.d + TOLERANCIA_CM) {
         const w = pesos.ocupBase - pesos.ocupPorDistancia * fDist - pesos.ocupPorAngulo * fAng;
         if (w > 0) sumar(r, cx, cy, w);
@@ -1137,10 +1148,15 @@ export function marcarHuella(r: Rejilla, pose: Pick<Pose, 'x' | 'y'>, radioCm: n
 }
 
 /** Integra un barrido entero. Devuelve cuántas medidas entraron. */
-export function integrarBarrido(r: Rejilla, puntos: PuntoMedido[], pesos: PesosSonar = PESOS): number {
+export function integrarBarrido(
+  r: Rejilla,
+  puntos: PuntoMedido[],
+  pesos: PesosSonar = PESOS,
+  alcanceBorradoCm = Infinity,
+): number {
   let n = 0;
   for (const p of puntos) {
-    integrarMedida(r, p, pesos);
+    integrarMedida(r, p, pesos, alcanceBorradoCm);
     n++;
   }
   return n;

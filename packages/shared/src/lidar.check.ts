@@ -701,6 +701,40 @@ comprobar(
   );
 }
 
+// Reconocimiento REAL (robot en una sala de 140x140 con un objeto de ~20 cm, 2026-12-07): el
+// objeto se ve de cerca en el primer barrido; en el segundo, desde ~70 cm, el HC-SR04 ya no lo
+// ve (el eco es la pared de detrás) y sin `alcanceBorradoCm` sus haces lo borraban. La semilla
+// del segundo es la que da ahora mapeo.ts (contando los ~440° que gira el propio barrido).
+{
+  const sala = { vertices: rectangulo(140, 140), puertas: [] };
+  const paredes = paredesDe(sala);
+  const aMuestras = (m: (number | null)[][]) =>
+    m.map(([dt, izquierdo, central, derecho]) => ({ dt: dt!, izquierdo, central, derecho }));
+  const b0 = aMuestras([[0,77.4,52.1,180.9],[184,184.7,52.1,52.1],[375,190.4,53.3,49.8],[563,54.1,54.2,49.2],[751,52.2,188.4,49.2],[946,51,104.9,51.6],[1141,50.9,104.3,75.6],[1344,51.6,null,71.2],[1533,52.1,181.8,72.6],[1723,53.4,87,181.7],[1910,55.8,49,41.1],[2104,188.6,74.8,36.5],[2293,null,75.5,38.2],[2485,161.5,50.6,50.9],[2677,170.7,50.5,49.4],[2866,84.3,39,48.7],[3060,49,37.5,51.7],[3248,49.8,36.6,81.6],[3436,47,37.2,83],[3628,48.1,38.1,74],[3819,49.3,47.3,71.1],[4013,36.1,80.4,71.2],[4208,35.2,47.8,70.7],[4398,35,47.3,158],[4595,34.8,48,null],[4796,38.4,50,48.7],[4992,51,75.1,48.8],[5188,49.2,72.3,null],[5382,45.3,127.7,null],[5574,42.4,123.8,null],[5763,46.8,179.9,null],[5952,50.3,48.3,79.1],[6139,189.3,47.8,75.6],[6331,118.3,63.6,61.4],[6525,null,49.2,57.2],[6718,158.1,203.5,54.2],[6906,49.2,null,53.1],[7100,46.6,null,52.2],[7292,45.1,null,51.7],[7486,46.2,192.1,52.1],[7675,48.5,58.3,53.9],[7865,164.6,54.3,56.9],[8054,183.3,52.7,163.8],[8248,178.1,52.1,105.3],[8443,76.9,52.3,55.7],[8630,78.4,51.8,51.3],[8822,77.9,52.9,48.7],[9009,52.6,54.7,48.5],[9197,51.2,138.1,49.9],[9390,51.4,104.8,72.9],[9584,50.7,190.6,71.2],[9777,52.5,53.8,71.6],[9966,53.4,88.2,74]]);
+  const b1 = aMuestras([[36,9.9,8.1,43.8],[229,8,10.2,39.2],[422,7,87.3,38],[616,6.2,127.6,38.2],[810,5.3,165.9,37.4],[998,5.5,212.3,40.4],[1187,6.5,41.4,186.6],[1379,8.3,39.3,109],[1569,11.3,37.9,100.5],[1763,143,38.2,99],[1954,145.9,38.1,94.4],[2146,138.6,38.8,93.2],[2333,42.1,136.5,92.7],[2530,37.6,109.9,91.4],[2720,36.4,100.5,91.4],[2912,36,95.4,91.5],[3105,36.1,97.6,90.1],[3304,37.9,94.8,96],[3498,184.3,92.2,111.5],[3694,99.3,91.3,111.7],[3889,97.2,92.1,114.4],[4077,98.7,91.7,62.5],[4270,79.8,93.5,59.1],[4458,80.3,97.9,58.5],[4649,92.2,112.8,57.7],[4841,91.1,113.2,56.7],[5034,91,111.2,57.8],[5225,91.9,61.6,61.5],[5417,92.4,59.3,55.8],[5609,97,58.1,61.6],[5803,110.9,56.7,146.6],[5996,110.9,56.9,149.9],[6186,113.9,57.5,12.5],[6380,61.2,58.3,9.3],[6570,57,55.9,8.3],[6760,56.6,292.5,7.1],[6952,56,151.6,7.1],[7146,55.3,123.1,6.8],[7335,54.9,14.4,7.2],[7529,54,10.9,10.1],[7724,58.6,8.8,92.3],[7917,60.7,7.4,138.4],[8110,149.1,7.1,117],[8304,148.1,7.2,211.4],[8496,11.1,7.9,40.8],[8685,6.8,9.9,38.5],[8874,6.4,88.6,37.7],[9062,5.9,138.6,38.1],[9255,5.6,146.8,40.6],[9449,6,42.4,186.1],[9643,7.6,39.7,125],[9837,9.4,39,101.6],[10028,136.6,65.3,97.5]]);
+  const geo = GEOMETRIA_POR_DEFECTO;
+  const r = crearRejilla(140, 140);
+  const inicio = { x: 66, y: 71, th: 0 };
+  const e0 = encajarGlobal(puntosDeBarrido(b0, inicio, 43.6, geo), paredes, sala.vertices, inicio, { cerca: inicio, radioCm: 80, th: 0 });
+  integrarBarrido(r, puntosDeBarrido(b0, e0.pose, 43.6, geo), undefined, 50);
+  marcarHuella(r, e0.pose, geo.radioChasisCm);
+  const primero = detectarObstaculos(r, paredes);
+  const semilla = ponerDentro(sala, { x: 136, y: 93, th: 379 });
+  const e1 = encajarBarrido(puntosDeBarrido(b1, semilla, 43.6, geo), paredes, semilla, {
+    vertices: sala.vertices,
+    campo: campoDeCercania(r),
+    maxDesvioCm: 200,
+  });
+  integrarBarrido(r, puntosDeBarrido(b1, e1.pose, 43.6, geo), undefined, 50);
+  const segundo = detectarObstaculos(r, paredes);
+  const cerca = (o: { cx: number; cy: number }[]) => o.some((x) => Math.hypot(x.cx - 28, x.cy - 103) < 12);
+  comprobar(
+    'real 140x140: el objeto visto en el 1er barrido sigue tras el 2º, y la pared no es objeto',
+    cerca(primero) && cerca(segundo) && segundo.length === 1,
+    `1º: ${primero.map((o) => `(${o.cx},${o.cy})`).join(' ')}  2º: ${segundo.map((o) => `(${o.cx},${o.cy})`).join(' ')}`,
+  );
+}
+
 // Huella del chasis: el suelo bajo el robot queda libre (sin esto una caja de 70x70 no pasa
 // del 70% de cobertura), y lo de fuera del chasis no se toca.
 {
