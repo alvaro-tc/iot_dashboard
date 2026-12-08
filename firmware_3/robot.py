@@ -19,8 +19,9 @@ GIROS = ("barrer", "calibrar_giro", "girar")  # sobre el eje
 RECTAS = ("avanzar", "calibrar_avance")
 MANIOBRA_MAXIMA_MS = 40000
 MUESTRAS_POR_LOTE = 20
-PARED_CALIBRACION_CM = 30  # recta: 2 ternas seguidas con la pared a esto -> fin
-PARED_LADO_CM = 12  # avanzar: un lado pegado -> fin
+PARED_CALIBRACION_CM = 30  # calibrar_avance: 2 ternas seguidas con la pared a esto -> fin
+PARED_AVANCE_CM = 10  # avanzar: igual, mas corto (el backend ya mide el hueco; caja de 70 cm)
+PARED_LADO_CM = 6 if cfg.CAJA_DEMO else 12  # avanzar: un lado pegado -> fin
 
 
 def registrar(texto):
@@ -155,7 +156,8 @@ class Robot:
             return self.navegar(ahora)
         if self.man in RECTAS:
             c = d["central"]
-            self.cerca = self.cerca + 1 if c is not None and c <= PARED_CALIBRACION_CM else 0
+            tope = PARED_AVANCE_CM if self.man == "avanzar" else PARED_CALIBRACION_CM
+            self.cerca = self.cerca + 1 if c is not None and c <= tope else 0
             lados = [v for v in (d["izquierdo"], d["derecho"]) if v is not None]
             if self.cerca >= 2 or (self.man == "avanzar" and lados and min(lados) <= PARED_LADO_CM):
                 self.terminar("pared")
@@ -229,13 +231,14 @@ class Robot:
         self.m.vigilar()
         ahora = time.ticks_ms()
         if self.man:
-            # La maniobra la dirige el backend: sin el, no sigue. Giro/recta con hueco delante
-            # no va a acabar bien: se cierra ya (limpiar sabe escapar sola, ver navegar).
+            # La maniobra la dirige el backend: sin el, no sigue. Recta con hueco delante: el
+            # filtro de motores ya no la deja avanzar, se cierra (como firmware_beta). Los giros
+            # sobre el eje siguen: girar en el sitio no acerca al borde.
             if not self.c:
                 self.terminar("sin servidor")
             elif time.ticks_diff(ahora, self.inicio) >= self.dur:
                 self.terminar("tiempo cumplido")
-            elif self.man != "limpiar" and (self.m.hueco[0] or self.m.hueco[1]):
+            elif self.man in RECTAS and (self.m.hueco[0] or self.m.hueco[1]):
                 self.terminar("hueco")
         if time.ticks_diff(ahora, self.t_sensor) >= cfg.PAUSA_ENTRE_SENSORES_MS:
             self.t_sensor = ahora

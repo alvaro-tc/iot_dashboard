@@ -110,6 +110,11 @@ TIEMPO_MAXIMO_ECO_US = 18000
 # Entre disparos de HC-SR04: sin eco ECHO queda alto ~38 ms y un disparo antes se ignora (null).
 PAUSA_ENTRE_SENSORES_MS = 62
 
+# Demo en una caja de 70x70 cm: el robot (34 cm) tiene ~18 cm a cada pared, y con las
+# distancias de casa (28 cm delante) no avanzaria nunca. True = distancias cortas y mas lento
+# (navegacion.py y robot.py). En casa, False.
+CAJA_DEMO = True
+
 # ---------- Seguridad (el cuelgue al evitar caidas) ----------
 # umqtt.check_msg() deja el socket BLOQUEANTE PARA SIEMPRE (setblocking(True)): con WiFi malo un
 # publish se quedaba esperando con las ruedas avanzando. robot._Red lo cambia por este limite; si

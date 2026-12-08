@@ -20,6 +20,7 @@ time.sleep_us = lambda us: None
 import machine, network
 from umqtt import simple
 import configuracion as cfg
+if os.environ.get('CAJA') in ('0', '1'): cfg.CAJA_DEMO = os.environ['CAJA'] == '1'  # CAJA=0/1: probar los dos modos
 import robot, navegacion as nav
 robot.REGISTRO = os.path.join(tempfile.mkdtemp(), 'registro.txt')
 
@@ -82,7 +83,7 @@ bien('filtro de motores: con hueco ninguna orden avanza, retroceder si')
 
 # Obstaculo delante: gira (en el sitio, una rueda adelante y otra atras).
 orden({'accion': 'aleatoria', 'minutos': 5})
-correr(400); distancias(80, 20, 30)
+correr(400); distancias(80, nav.FRENTE - 8, 30)
 g = []
 for _ in range(200):
     r.vuelta(); RELOJ[0] += 5; g.append(ruedas())
@@ -90,15 +91,22 @@ assert any(i < 0 < d for i, d in g), 'no giro a la izquierda (lado libre)'
 distancias(); correr(1500); assert ruedas() == (A, A)
 bien('obstaculo delante: gira hacia el lado mas libre')
 
+if cfg.CAJA_DEMO:
+    # Centrado en la caja de 70x70: pared a ~18 cm delante y ~25 a 45 grados. Tiene que avanzar.
+    distancias(25, 18, 25); correr(1500); i, d = ruedas(); assert i == d > 0, (i, d)
+    distancias(); correr(1000)
+    bien('caja 70x70: centrado avanza')
+
 # Encajonado: retrocede antes de girar.
-distancias(15, 15, 15); g = []
+BLOQ = nav.LATERAL - 2
+distancias(BLOQ, BLOQ, BLOQ); g = []
 for _ in range(200):
     r.vuelta(); RELOJ[0] += 5; g.append(ruedas())
 assert (-nav.RETROCESO, -nav.RETROCESO) in g; distancias(); correr(1500)
 bien('encajonado: retrocede')
 
 # Pared a la izquierda: curva a la derecha.
-distancias(10, 100, 100); correr(600); i, d = ruedas(); assert i > d > 0, (i, d)
+distancias(nav.LATERAL - 3, 100, 100); correr(600); i, d = ruedas(); assert i > d > 0, (i, d)
 distancias(); correr(1000)
 bien('pared lateral izquierda: curva a la derecha')
 
@@ -230,9 +238,14 @@ orden({'accion': 'girar', 'pwm': 100, 'sentido': -1, 'ms': 600}); assert ruedas(
 correr(700); assert r.man is None
 orden({'accion': 'avanzar', 'pwm': 180, 'ms': 5000}); assert ruedas() == (180, 180)
 distancias(100, 20, 100); correr(1000)
+assert r.man == 'avanzar', 'pared a 20 cm: en la caja de 70 cm sigue avanzando'
+distancias(100, 8, 100); correr(1000)
 assert r.man is None and ruedas() == (0, 0) and publicados('barrido')[-1]['fin'], 'pared delante: fin'
-distancias(); orden({'accion': 'calibrar_giro', 'ms': 5000}); correr(100); suelo(HUECO, SUELO); correr(100)
-assert r.man is None, 'hueco: fin del giro'
+distancias(); orden({'accion': 'calibrar_giro', 'ms': 5000}); correr(100); suelo(HUECO, SUELO); correr(300)
+assert r.man == 'calibrar_giro' and ruedas() == (127, -127), 'hueco: el giro en el sitio sigue'
+orden({'accion': 'parar'}); correr(200)
+orden({'accion': 'avanzar', 'ms': 5000}); correr(100)
+assert r.man is None and ruedas() == (0, 0), 'hueco: la recta se cierra'
 suelo(SUELO, SUELO); correr(200)
 orden({'accion': 'limpiar', 'pwm': 180, 'ms': 2000}); correr(400)
 assert r.man == 'limpiar' and ruedas() == (A, A), ruedas()
@@ -246,7 +259,7 @@ bien('maniobras del mapeo: barrer/girar/avanzar/limpiar/calibrar, lotes en barri
 # LED (GPIO33): muestreado a lo largo de un ciclo de 1800 ms, cuenta los destellos.
 LED_PIN = machine.PINES[cfg.PIN_LED]
 def destellos():
-    while RELOJ[0] % 1800 != 1795:  # empezar justo antes de un ciclo
+    while RELOJ[0] % 500 != 495:  # justo antes de un periodo del parpadeo (250+250 ms)
         r.vuelta(); RELOJ[0] += 5
     vals = []
     for _ in range(361):
@@ -269,8 +282,8 @@ bien('LED: fijo en linea, parpadeo sin wifi')
 dormidas = []
 time.sleep_ms = lambda ms: dormidas.append(ms) or dormir(ms)
 orden({'accion': 'aleatoria'}); dormidas.clear()
-for paso in (lambda: distancias(), lambda: distancias(80, 20, 30), lambda: distancias(10, 100, 100),
-             lambda: suelo(HUECO, SUELO), lambda: suelo(SUELO, SUELO), lambda: distancias(15, 15, 15)):
+for paso in (lambda: distancias(), lambda: distancias(80, nav.FRENTE - 8, 30), lambda: distancias(nav.LATERAL - 3, 100, 100),
+             lambda: suelo(HUECO, SUELO), lambda: suelo(SUELO, SUELO), lambda: distancias(BLOQ, BLOQ, BLOQ)):
     paso(); correr(800)
 assert dormidas == [], dormidas
 time.sleep_ms = dormir; orden({'accion': 'parar'}); suelo(SUELO, SUELO); distancias()

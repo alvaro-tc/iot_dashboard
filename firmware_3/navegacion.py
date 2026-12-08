@@ -27,6 +27,24 @@ LATERAL_BLOQUEADO = 22
 GIRO_MS = 300
 RETROCESO_MS = 280
 CURVA_MS = 260
+
+if cfg.CAJA_DEMO:
+    # Caja de 70x70: centrado, el sensor del frente ve la pared a ~18 cm y los de 45 grados a
+    # ~25. Umbrales por debajo de eso para que avance, y todo mas lento y corto para que frene
+    # antes de tocar (el HC-SR04 no ve por debajo de ~3 cm). Retroceso corto: detras no hay
+    # sensores y la pared esta a ~18 cm.
+    # ponytail: umbrales a ojo para 70x70 con un robot de 34 cm; afinar en la caja real.
+    AVANCE = _real(120)
+    AVANCE_CAUTELA = _real(110)
+    GIRO = _real(140)
+    RETROCESO = _real(120)
+    FRENTE = 10
+    FRENTE_EMERGENCIA = 6
+    LATERAL = 7
+    LATERAL_BLOQUEADO = 10
+    GIRO_MS = 220
+    RETROCESO_MS = 150
+    CURVA_MS = 180
 # (retroceso, giro) del escape segun cuantos bordes recuerda: cada uno gira mas (~70, ~120,
 # ~180 grados a GIRO; medir en el robot). Retroceso corto: detras no hay sensores.
 ESCAPE_BORDE_MS = ((300, 280), (320, 450), (340, 650))

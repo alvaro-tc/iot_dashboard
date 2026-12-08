@@ -85,6 +85,14 @@ const RADIO_INICIO_CM = 80;
 const DESVIO_ENTRE_BARRIDOS_CM = 200;
 /** Barridos malos seguidos antes de dejar de insistir. */
 const FALLOS_PARA_RENDIRSE = 2;
+/** Por debajo, el barrido se cortó antes de girar: no hay nada que meter en el mapa. */
+const MUESTRAS_MINIMAS_BARRIDO = 5;
+/** Por debajo de este lado (cm) la sala es una caja de demo: ver `esPequena`. */
+const LADO_SALA_PEQUENA_CM = 150;
+/** Distancia que se deja con lo que haya delante al avanzar en una sala pequeña. */
+const MARGEN_SALA_PEQUENA_CM = 8;
+/** Barridos mínimos en una sala pequeña antes de darla por cubierta. */
+const BARRIDOS_SALA_PEQUENA = 3;
 /** Residuo a partir del cual se vuelve a buscar alrededor de lo encontrado. */
 const RESIDUO_PARA_RECUPERAR_CM = 8;
 /** Radio de esa segunda búsqueda. */
@@ -414,6 +422,16 @@ export async function recibirLote(dispositivoId: string, lote: LoteBarrido): Pro
   s.muestras = [];
   if (s.modo === 'calibrando_giro') return cerrarCalibracionGiro(s, muestras);
   if (s.modo === 'calibrando_avance') return cerrarCalibracionAvance(s, muestras);
+  if (s.modo === 'reconociendo') {
+    // Solo un `barrer` es un barrido: el fin de girar/avanzar (que el firmware también manda)
+    // no puede lanzar otro paso, o las órdenes se encadenan sin esperar a moverse.
+    if (lote.modo !== 'barrer') return;
+    if (muestras.length < MUESTRAS_MINIMAS_BARRIDO) {
+      s.aviso = 'El robot no llegó a girar (barrido vacío). Revisa que nada lo frene y vuelve a intentarlo.';
+      await terminarReconocimiento(s);
+      return;
+    }
+  }
   await cerrarBarrido(s, muestras);
 }
 
@@ -548,7 +566,11 @@ async function cerrarBarrido(s: Sesion, muestras: MuestraBarrido[]): Promise<voi
  */
 async function siguientePasoReconocimiento(s: Sesion, muestras: MuestraBarrido[]): Promise<void> {
   if (!s.sala) return;
-  if (s.barridos >= BARRIDOS_MAXIMOS || s.cobertura >= COBERTURA_OBJETIVO) {
+  // En una sala pequeña el primer barrido ya la cubre: se piden unos cuantos más igualmente,
+  // moviéndose entre ellos, para ver el objeto desde varios lados.
+  const coberturaBasta =
+    s.cobertura >= COBERTURA_OBJETIVO && (!esPequena(s) || s.barridos >= BARRIDOS_SALA_PEQUENA);
+  if (s.barridos >= BARRIDOS_MAXIMOS || coberturaBasta) {
     await terminarReconocimiento(s);
     return;
   }
@@ -622,18 +644,31 @@ function direccionMasDespejada(s: Sesion, muestras: MuestraBarrido[]): { giroDeg
       mejor = i;
     }
   }
+  // Sala pequeña (demo en caja): la distancia medida ya es desde el borde del chasis, así que
+  // basta un margen corto; con los márgenes de una casa el robot no se movería nunca.
+  const pequena = esPequena(s);
+  const radio = s.ajustes.geometria.radioChasisCm;
   // Sin sitio para moverse con seguridad, no se mueve: mejor un mapa de un punto que un golpe.
-  if (mejor < 0 || mejorHueco < s.ajustes.geometria.radioChasisCm + 60) return null;
+  if (mejor < 0 || mejorHueco < (pequena ? MARGEN_SALA_PEQUENA_CM + 5 : radio + 60)) return null;
 
   const giroDeg = difAngular(mejor * (360 / SECTORES), 0);
-  const avanceCm = Math.min(SALTO_CM, mejorHueco - s.ajustes.geometria.radioChasisCm - 40);
+  const avanceCm = pequena
+    ? Math.min(SALTO_CM, mejorHueco - MARGEN_SALA_PEQUENA_CM)
+    : Math.min(SALTO_CM, mejorHueco - radio - 40);
 
   // Y que el destino siga dentro de la habitación (con la puerta contada como pared).
   const a = ((s.pose.th + giroDeg) * Math.PI) / 180;
   const destino = { x: s.pose.x + avanceCm * Math.cos(a), y: s.pose.y + avanceCm * Math.sin(a) };
   if (!dentroDelPoligono(destino.x, destino.y, s.sala.vertices)) return null;
 
-  return { giroDeg, avanceCm: Math.max(30, avanceCm) };
+  return { giroDeg, avanceCm: pequena ? avanceCm : Math.max(30, avanceCm) };
+}
+
+/** Sala de demo (p. ej. una caja de 70×70): márgenes cortos y más de un barrido. */
+function esPequena(s: Sesion): boolean {
+  if (!s.sala) return false;
+  const c = caja(s.sala.vertices);
+  return Math.min(c.ancho, c.alto) < LADO_SALA_PEQUENA_CM;
 }
 
 async function terminarReconocimiento(s: Sesion): Promise<void> {
