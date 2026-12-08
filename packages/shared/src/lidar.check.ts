@@ -20,6 +20,9 @@ import {
   formaL,
   dentroDelPoligono,
   integrarBarrido,
+  logOdds,
+  marcarHuella,
+  UMBRAL_LIBRE,
   masCercanoEnParedes,
   paredesDe,
   ponerDentro,
@@ -671,6 +674,18 @@ comprobar(
       Math.abs((r.cmPorSegundo ?? 0) - 22) < 1.5 &&
       Math.abs((r.cmPorSegundoAtras ?? 0) - 20) < 1.5,
     `pared a ${r.distanciaParedCm} cm (real ~100), ${r.cmPorSegundo} cm/s adelante (22), ${r.cmPorSegundoAtras} atrás (20)`,
+  );
+}
+
+// Huella del chasis: el suelo bajo el robot queda libre (sin esto una caja de 70x70 no pasa
+// del 70% de cobertura), y lo de fuera del chasis no se toca.
+{
+  const r = crearRejilla(70, 70);
+  marcarHuella(r, { x: 35, y: 35 }, 17);
+  comprobar(
+    'huella: debajo libre, fuera sin tocar',
+    logOdds(r, 7, 7) <= UMBRAL_LIBRE && logOdds(r, 0, 0) === 0 && logOdds(r, 7, 1) === 0,
+    `centro ${logOdds(r, 7, 7)}, esquina ${logOdds(r, 0, 0)}, a 30 cm ${logOdds(r, 7, 1)}`,
   );
 }
 

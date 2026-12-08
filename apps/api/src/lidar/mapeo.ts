@@ -27,6 +27,7 @@ import {
   encajarBarrido,
   encajarGlobal,
   integrarBarrido,
+  marcarHuella,
   masCercanoEnSegmento,
   paredesDe,
   ponerDentro,
@@ -68,6 +69,8 @@ const VUELTAS_POR_BARRIDO = 1.15;
 const MARGEN_MANIOBRA_MS = 600;
 /** Barridos como mucho en un reconocimiento, y cobertura con la que se da por bueno. */
 const BARRIDOS_MAXIMOS = 6;
+/** En una sala pequeña cada barrido ve poco nuevo (el chasis tapa mucho): se permiten más. */
+const BARRIDOS_MAXIMOS_SALA_PEQUENA = 10;
 const COBERTURA_OBJETIVO = 0.82;
 /** Cuánto se intenta avanzar entre dos barridos para ver lo que tapaban los muebles. */
 const SALTO_CM = 80;
@@ -488,6 +491,7 @@ async function cerrarBarrido(s: Sesion, muestras: MuestraBarrido[]): Promise<voi
     s.residuoCm = Number.isFinite(encaje.error) ? Math.round(encaje.error * 10) / 10 : null;
     s.pose = ponerDentro(s.sala, s.pose);
     integrarBarrido(s.rejilla, puntosDeBarrido(muestras, s.pose, omega, geometria));
+    marcarHuella(s.rejilla, s.pose, geometria.radioChasisCm);
     s.barridos++;
     s.campo = campoDeCercania(s.rejilla);
     s.obstaculos = detectarObstaculos(s.rejilla, paredes);
@@ -534,6 +538,8 @@ async function cerrarBarrido(s: Sesion, muestras: MuestraBarrido[]): Promise<voi
   // Los puntos se vuelven a generar con la pose ya corregida: integrar con la semilla metería
   // todo el error del encaje en el mapa.
   integrarBarrido(s.rejilla, puntosDeBarrido(muestras, s.pose, omega, geometria));
+  // Donde está el robot hay suelo libre: el sonar no ve debajo del chasis.
+  marcarHuella(s.rejilla, s.pose, geometria.radioChasisCm);
   s.barridos++;
   // El campo de cercanía se rehace con el mapa nuevo: es contra esto contra lo que se encajará
   // el barrido siguiente.
@@ -570,7 +576,8 @@ async function siguientePasoReconocimiento(s: Sesion, muestras: MuestraBarrido[]
   // moviéndose entre ellos, para ver el objeto desde varios lados.
   const coberturaBasta =
     s.cobertura >= COBERTURA_OBJETIVO && (!esPequena(s) || s.barridos >= BARRIDOS_SALA_PEQUENA);
-  if (s.barridos >= BARRIDOS_MAXIMOS || coberturaBasta) {
+  const maximos = esPequena(s) ? BARRIDOS_MAXIMOS_SALA_PEQUENA : BARRIDOS_MAXIMOS;
+  if (s.barridos >= maximos || coberturaBasta) {
     await terminarReconocimiento(s);
     return;
   }
@@ -701,6 +708,7 @@ function integrarEnMarcha(s: Sesion, muestras: MuestraBarrido[]): void {
   // del trozo. Si se nota sucio, bajar LIMPIEZA_TROZO_MS.
   const puntos = puntosDeBarrido(muestras, s.pose, 0, s.ajustes.geometria);
   integrarBarrido(s.rejilla, puntos);
+  marcarHuella(s.rejilla, s.pose, s.ajustes.geometria.radioChasisCm); // por donde pasa, libre
   s.obstaculos = detectarObstaculos(s.rejilla, paredesDe(s.sala));
   emitir(s);
 }

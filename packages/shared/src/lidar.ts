@@ -1117,6 +1117,25 @@ export function integrarMedida(r: Rejilla, p: PuntoMedido, pesos: PesosSonar = P
   }
 }
 
+/**
+ * El suelo que pisa el robot está libre: el sonar mide desde el borde del chasis hacia fuera y
+ * nunca ve lo que tiene debajo. En una casa es poco, pero en una caja de 70×70 el chasis tapa
+ * un 20% del suelo y la cobertura no pasaba del 70%. Peso moderado (una pasada = libre): si
+ * la pose venía mal no borra un obstáculo ya bien medido, solo lo debilita.
+ */
+export function marcarHuella(r: Rejilla, pose: Pick<Pose, 'x' | 'y'>, radioCm: number, peso = 1): void {
+  const radio = radioCm * 0.85; // el borde del chasis es lo menos seguro de la pose
+  const c0 = Math.floor((pose.x - radio) / r.res);
+  const c1 = Math.floor((pose.x + radio) / r.res);
+  const f0 = Math.floor((pose.y - radio) / r.res);
+  const f1 = Math.floor((pose.y + radio) / r.res);
+  for (let cy = f0; cy <= f1; cy++) {
+    for (let cx = c0; cx <= c1; cx++) {
+      if (Math.hypot((cx + 0.5) * r.res - pose.x, (cy + 0.5) * r.res - pose.y) <= radio) sumar(r, cx, cy, -peso);
+    }
+  }
+}
+
 /** Integra un barrido entero. Devuelve cuántas medidas entraron. */
 export function integrarBarrido(r: Rejilla, puntos: PuntoMedido[], pesos: PesosSonar = PESOS): number {
   let n = 0;
