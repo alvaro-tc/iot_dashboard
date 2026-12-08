@@ -1472,7 +1472,11 @@ export function periodoDeGiro(
   if (energia < 1e-6) return null; // nada que correlacionar: el robot no vio relieve
 
   const desfaseMin = Math.max(2, Math.round(minimo / serie.pasoMs));
-  const desfaseMax = Math.min(serie.n - 10, Math.round(maximo / serie.pasoMs));
+  // Al menos media serie solapando. Con solape de 10 muestras (lo de antes) la correlación
+  // normalizada de un trozo de 1 s sale ~0.95 por casualidad y gana al periodo real: en el robot
+  // de verdad, 20 s de giro a ~43°/s se midieron como 19.4°/s (desfase de 18.7 s). Por eso la
+  // calibración pide 3 vueltas: con esto mide de fiar hasta un periodo de la mitad del giro.
+  const desfaseMax = Math.min(Math.floor(serie.n / 2), Math.round(maximo / serie.pasoMs));
   if (desfaseMax <= desfaseMin) return null;
 
   // Correlación cruzada normalizada sobre el trozo que solapa (no sobre la energía total: si

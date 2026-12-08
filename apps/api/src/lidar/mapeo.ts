@@ -308,8 +308,10 @@ async function preparar(dispositivoId: string, modo: ModoLidar, salaId: number |
 
 export async function calibrarGiro(dispositivoId: string): Promise<void> {
   const s = await preparar(dispositivoId, 'calibrando_giro', null);
-  // Tres vueltas largas: la autocorrelación necesita ver el perfil repetirse al menos dos veces.
-  const ms = Math.min(20000, msDeGiro(s, 360 * 3) + MARGEN_MANIOBRA_MS);
+  // Tres vueltas: la autocorrelación necesita ver el perfil repetirse al menos dos veces (solo
+  // mira desfases de hasta media serie). Mínimo 30 s: la duración sale de la calibración que
+  // había, y si esa estaba mal (19.4°/s medidos en un robot que gira a 43) se quedaba corta.
+  const ms = Math.min(38000, Math.max(30000, msDeGiro(s, 360 * 3) + MARGEN_MANIOBRA_MS));
   emitir(s);
   ordenar(dispositivoId, { accion: 'calibrar_giro', pwm: s.ajustes.calibracion.pwmGiro, ms, sentido: 1 });
 }

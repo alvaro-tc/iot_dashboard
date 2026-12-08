@@ -677,6 +677,30 @@ comprobar(
   );
 }
 
+// Calibración REAL del robot (telemetría de un giro de 20 s, 2026-12-07): gira a ~43°/s (la
+// misma firma de distancias cada ~8.4 s). Con solape mínimo de 10 muestras se midió 19.4°/s
+// (desfase de 18.7 s sobre 1 s de solape) y todos los mapas salían emborronados.
+{
+  const real: [number, number | null, number | null, number | null][] = [
+    [0, 74.3, 66.5, 98.7], [400, 36.3, 67.3, 151.1], [928, 32.0, 73.2, 64.9], [1616, 32.4, 118.6, 65.7],
+    [1813, 76.5, 32.3, 69.9], [2418, 33.8, 31.4, 172.7], [3018, 145.1, 162.1, 30.7], [3300, 28.5, 161.0, 29.6],
+    [4100, 110.5, 28.4, 161.0], [4500, 73.5, 27.4, null], [4900, 70.9, 31.9, 25.7], [5500, 68.1, 104.8, 26.4],
+    [6000, 72.9, 106.0, 29.5], [6317, 98.3, 68.6, 101.8], [7200, 69.0, 102.6, 102.2], [7603, 66.8, 100.9, 68.2],
+    [8000, 73.5, 68.8, 101.4], [8400, 75.2, 66.5, 100.3], [9206, 33.2, 67.5, 67.9], [9400, 31.7, 73.1, 65.3],
+    [9800, 160.9, 38.2, 67.3], [10600, 73.7, 31.7, 74.0], [10900, 30.1, 33.1, 156.8], [11700, 27.3, 163.0, 29.8],
+    [12118, 29.2, 152.7, 31.6], [12439, 87.7, 28.1, 161.2], [13100, 78.1, 27.9, 151.9], [13500, 70.8, 68.7, 26.1],
+    [13900, 68.8, 102.3, 26.2], [14512, 100.1, 112.0, 67.7], [15100, 100.7, 71.7, 102.6], [15400, 66.7, 100.8, 44.7],
+    [16200, 66.8, 99.7, 67.6], [16601, 73.0, 67.4, 99.7], [17001, 176.9, 67.2, 101.9], [17400, 32.6, 75.4, 66.0],
+    [18000, 31.9, 74.7, 65.7], [18600, 158.8, 32.8, 72.3], [19000, 159.7, 4.6, 77.8], [19700, 32.9, 36.5, 31.4],
+  ];
+  const r = periodoDeGiro(real.map(([dt, izquierdo, central, derecho]) => ({ dt, izquierdo, central, derecho })));
+  comprobar(
+    'calibración de giro con datos reales: ~43°/s, no la mitad',
+    r !== null && Math.abs(r.gradosPorSegundo - 43) < 4,
+    `medido ${r?.gradosPorSegundo}°/s`,
+  );
+}
+
 // Huella del chasis: el suelo bajo el robot queda libre (sin esto una caja de 70x70 no pasa
 // del 70% de cobertura), y lo de fuera del chasis no se toca.
 {
